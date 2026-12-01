@@ -8,7 +8,7 @@ import type { Metric, Plan } from './types.js';
  * «Premium» no es ilimitado a propósito: un tope alto sigue protegiendo el gasto.
  */
 const DEFAULTS: Record<Plan, Record<Metric, number>> = {
-  free: { scan_ia: 5, insights_ia: 20 },
+  free: { scan_ia: 10, insights_ia: 20 },
   premium: { scan_ia: 100, insights_ia: 500 },
 };
 

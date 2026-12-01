@@ -88,14 +88,14 @@ describe.skipIf(!URL)('cupo diario de IA contra Postgres real', () => {
     expect(await repo.consume(id, 'scan_ia', 5)).toBe(1);
   });
 
-  it('el servicio agota el cupo free a los 5 escaneos y devuelve el estado para la app', async () => {
+  it('el servicio agota el cupo free a los 10 escaneos y devuelve el estado para la app', async () => {
     const clerk = newUser();
-    for (let i = 0; i < 5; i++) await service.reserve(clerk, 'scan_ia');
+    for (let i = 0; i < 10; i++) await service.reserve(clerk, 'scan_ia');
 
     const error = await service.reserve(clerk, 'scan_ia').catch((e) => e);
 
     expect(error).toBeInstanceOf(QuotaExceededError);
-    expect(error.cuota).toMatchObject({ plan: 'free', cuotas: { scan_ia: { usados: 5, limite: 5, restantes: 0 } } });
+    expect(error.cuota).toMatchObject({ plan: 'free', cuotas: { scan_ia: { usados: 10, limite: 10, restantes: 0 } } });
   });
 
   it('el plan premium (cambiado a mano en la base) tiene el cupo ampliado', async () => {
@@ -103,9 +103,9 @@ describe.skipIf(!URL)('cupo diario de IA contra Postgres real', () => {
     await repo.ensureUser(clerk);
     await sql`update public.app_users set plan = 'premium' where clerk_id = ${clerk}`;
 
-    for (let i = 0; i < 6; i++) await service.reserve(clerk, 'scan_ia'); // con free ya habría fallado
+    for (let i = 0; i < 11; i++) await service.reserve(clerk, 'scan_ia'); // con free ya habría fallado
 
-    expect((await service.status(clerk)).cuotas.scan_ia).toMatchObject({ usados: 6, limite: 100, restantes: 94 });
+    expect((await service.status(clerk)).cuotas.scan_ia).toMatchObject({ usados: 11, limite: 100, restantes: 89 });
     expect((await service.status(clerk)).plan).toBe('premium');
   });
 
@@ -127,7 +127,7 @@ describe.skipIf(!URL)('cupo diario de IA contra Postgres real', () => {
     const anon = await router.dispatch({ method: 'GET', path: '/usage', query: {}, headers: {}, body: undefined });
 
     expect(ok.status).toBe(200);
-    expect(ok.body).toMatchObject({ plan: 'free', cuotas: { scan_ia: { usados: 1, limite: 5, restantes: 4 } }, reinicia: expect.stringMatching(/T05:00:00/) });
+    expect(ok.body).toMatchObject({ plan: 'free', cuotas: { scan_ia: { usados: 1, limite: 10, restantes: 9 } }, reinicia: expect.stringMatching(/T05:00:00/) });
     expect(anon.status).toBe(401);
   });
 });

@@ -48,7 +48,7 @@ import pe.com.comparadorprecios.data.UsageSnapshot
 
 /** Valores del plan Gratis y Premium que muestra la pantalla de planes (los reales los manda el servidor). */
 private object PlanDefaults {
-    const val FREE_SCANS = 5
+    const val FREE_SCANS = 10
     const val FREE_INSIGHTS = 20
     const val PREMIUM_SCANS = 100
     const val PREMIUM_INSIGHTS = 500

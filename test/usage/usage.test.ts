@@ -32,8 +32,8 @@ const NOW = new Date('2026-11-30T15:00:00Z'); // 10:00 en Lima
 describe('plan y reinicio del cupo', () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it('free: 5 escaneos y 20 consejos al día; premium: 100 y 500', () => {
-    expect(limitsFor('free')).toEqual({ scan_ia: 5, insights_ia: 20 });
+  it('free: 10 escaneos y 20 consejos al día; premium: 100 y 500', () => {
+    expect(limitsFor('free')).toEqual({ scan_ia: 10, insights_ia: 20 });
     expect(limitsFor('premium')).toEqual({ scan_ia: 100, insights_ia: 500 });
   });
 
@@ -60,18 +60,18 @@ describe('UsageService', () => {
   });
 
   it('deja usar la IA hasta el límite del plan y luego responde con la cuota agotada', async () => {
-    for (let i = 0; i < 5; i++) await service.reserve('clerk_1', 'scan_ia');
+    for (let i = 0; i < 10; i++) await service.reserve('clerk_1', 'scan_ia');
     const error = await service.reserve('clerk_1', 'scan_ia').catch((e) => e);
 
     expect(error).toBeInstanceOf(QuotaExceededError);
-    expect(error.message).toMatch(/límite de 5 escaneos/);
+    expect(error.message).toMatch(/límite de 10 escaneos/);
     expect(error.message).toMatch(/código de barras/); // le dice qué puede hacer mientras tanto
-    expect(error.cuota).toMatchObject({ plan: 'free', reinicia: '2026-12-01T05:00:00.000Z', cuotas: { scan_ia: { usados: 5, limite: 5, restantes: 0 } } });
+    expect(error.cuota).toMatchObject({ plan: 'free', reinicia: '2026-12-01T05:00:00.000Z', cuotas: { scan_ia: { usados: 10, limite: 10, restantes: 0 } } });
     expect(error.retryAfterSeconds).toBe(14 * 3600); // de 10:00 a 24:00 en Lima
   });
 
   it('cada métrica tiene su propio cupo: agotar los escaneos no gasta los consejos', async () => {
-    for (let i = 0; i < 5; i++) await service.reserve('clerk_1', 'scan_ia');
+    for (let i = 0; i < 10; i++) await service.reserve('clerk_1', 'scan_ia');
     await expect(service.reserve('clerk_1', 'insights_ia')).resolves.toBeTypeOf('function');
   });
 
@@ -84,8 +84,8 @@ describe('UsageService', () => {
 
   it('premium tiene un cupo mayor', async () => {
     repo.plan = 'premium';
-    for (let i = 0; i < 6; i++) await service.reserve('clerk_1', 'scan_ia'); // con free ya habría fallado
-    expect((await service.status('clerk_1')).cuotas.scan_ia).toEqual({ usados: 6, limite: 100, restantes: 94 });
+    for (let i = 0; i < 11; i++) await service.reserve('clerk_1', 'scan_ia'); // con free ya habría fallado
+    expect((await service.status('clerk_1')).cuotas.scan_ia).toEqual({ usados: 11, limite: 100, restantes: 89 });
   });
 
   it('un límite de 0 rechaza sin tocar el contador', async () => {
@@ -100,7 +100,7 @@ describe('UsageService', () => {
     const status = await service.status('clerk_1');
     expect(status.plan).toBe('free');
     expect(Object.keys(status.cuotas)).toEqual([...METRICS]);
-    expect(status.cuotas.scan_ia).toEqual({ usados: 2, limite: 5, restantes: 3 });
+    expect(status.cuotas.scan_ia).toEqual({ usados: 2, limite: 10, restantes: 8 });
     expect(status.cuotas.insights_ia).toEqual({ usados: 0, limite: 20, restantes: 20 });
   });
 

@@ -212,7 +212,7 @@ paths:
               example:
                 plan: free
                 cuotas:
-                  scan_ia: { usados: 2, limite: 5, restantes: 3 }
+                  scan_ia: { usados: 2, limite: 10, restantes: 8 }
                   insights_ia: { usados: 7, limite: 20, restantes: 13 }
                 reinicia: '2026-12-01T05:00:00.000Z'
         '401': { $ref: '#/components/responses/Unauthorized' }

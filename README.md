@@ -199,7 +199,7 @@ POST /api/barcode   { "codigo": "7751271034098" }
 
 | Plan | Escaneos con IA / día | Consejos / día | Código de barras |
 |---|---|---|---|
-| Gratis | 5 | 20 | ilimitado |
+| Gratis | 10 | 20 | ilimitado |
 | Premium | 100 | 500 | ilimitado |
 
 Los valores se ajustan con `QUOTA_<PLAN>_<METRICA>` (ver `.env.example`). El **cobro del Premium no existe** (es un trabajo de clase): en la app es solo una pantalla informativa, y el plan de una persona lo cambia el equipo con `update app_users set plan = 'premium' where clerk_id = '...'`. Requiere la migración 007; sin ella la cuota falla «abierta» (deja usar la IA) y no se cae nada.
