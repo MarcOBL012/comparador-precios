@@ -147,6 +147,7 @@ fun ProductScoreBadge(viewModel: ProductExtrasViewModel) {
         InsightsUiState.Loading -> ScoreRing(score = null, size = 68.dp)
         is InsightsUiState.Ready -> s.insights.puntaje?.let { ScoreRing(score = it.toInt().coerceIn(0, 100), size = 68.dp) }
         InsightsUiState.Failed -> Unit
+        is InsightsUiState.QuotaExceeded -> Unit
     }
 }
 
@@ -213,7 +214,11 @@ private fun modeName(mode: String): String = when (mode) {
  * lo personal ("Para ti") arriba de todo, porque lo que habla de uno mismo es lo que más se lee.
  */
 @Composable
-fun ProductInsightsCard(viewModel: ProductExtrasViewModel, onOpenProfile: (() -> Unit)?) {
+fun ProductInsightsCard(
+    viewModel: ProductExtrasViewModel,
+    onOpenProfile: (() -> Unit)?,
+    onOpenPremium: (() -> Unit)? = null,
+) {
     val selected by viewModel.selectedMode.collectAsState()
     val state by viewModel.insights.collectAsState()
     val profile by viewModel.profile.collectAsState()
@@ -281,6 +286,7 @@ fun ProductInsightsCard(viewModel: ProductExtrasViewModel, onOpenProfile: (() ->
                             onRetry = viewModel::retryInsights,
                             icon = null,
                         )
+                        is InsightsUiState.QuotaExceeded -> InsightsQuotaNotice(s.message, onOpenPremium)
                     }
                 }
             }

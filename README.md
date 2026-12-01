@@ -184,6 +184,26 @@ Importa `docs/api/postman_collection.json` y ejecuta la colección completa con 
 
 Variables de entorno en Vercel (Production y Preview): `DATABASE_URL` (cadena del *Transaction pooler* de Supabase) y `CRON_SECRET`, además de las del backend original. `vercel.json` programa la revisión diaria de seguimientos (`/api/v1/internal/check-due`).
 
+## 4. Código de barras y límite diario de IA
+
+La IA (Gemini) es el gasto variable de la app: cada foto y cada consejo del producto cuestan. En vez de pedirle a cada persona su propia clave, se controla de dos formas:
+
+**Código de barras (sin IA, sin límite).** `POST /api/barcode` recibe el número leído por la cámara (ML Kit, en el celular, sin internet) y lo busca **exacto** en las tiendas VTEX (`fq=alternateIds_Ean`): la tienda devuelve el producto y su precio, sin IA y sin coincidencias falsas. Si ninguna lo tiene, prueba Open Food Facts (cobertura baja de productos peruanos) y busca por nombre; si tampoco, responde `404 codigo_no_encontrado` y la app sugiere la foto. Funciona en Perú: los productos peruanos llevan EAN-13 con prefijo 775 (GS1 Perú).
+
+```http
+POST /api/barcode   { "codigo": "7751271034098" }
+200 { identification, tiendas, busquedaWeb, origen: "tienda" | "openfoodfacts", codigo }
+```
+
+**Límite diario por plan.** `/api/scan` (foto) y `/api/insights` (consejos) descuentan de un cupo diario (el día se cuenta en hora de Lima). Al agotarse responden `429` con `codigo: "cuota_agotada"`, el estado del cupo y `Retry-After`. Si la IA falla, el uso se devuelve. `GET /api/v1/usage` informa plan, uso y reinicio.
+
+| Plan | Escaneos con IA / día | Consejos / día | Código de barras |
+|---|---|---|---|
+| Gratis | 5 | 20 | ilimitado |
+| Premium | 100 | 500 | ilimitado |
+
+Los valores se ajustan con `QUOTA_<PLAN>_<METRICA>` (ver `.env.example`). El **cobro del Premium no existe** (es un trabajo de clase): en la app es solo una pantalla informativa, y el plan de una persona lo cambia el equipo con `update app_users set plan = 'premium' where clerk_id = '...'`. Requiere la migración 007; sin ella la cuota falla «abierta» (deja usar la IA) y no se cae nada.
+
 ## Dependencias principales
 
 **Backend:** TypeScript, Vercel Functions, [Vercel AI SDK](https://sdk.vercel.ai/) (`ai`, `@ai-sdk/google`) para la identificación con Gemini, `@clerk/backend` para verificar la sesión, Zod, Vitest para tests.

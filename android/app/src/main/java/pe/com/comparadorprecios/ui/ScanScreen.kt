@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,9 +31,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -44,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import pe.com.comparadorprecios.capture.BarcodeAnalyzer
 import pe.com.comparadorprecios.capture.CaptureAction
 import pe.com.comparadorprecios.capture.CaptureAdvisor
 import pe.com.comparadorprecios.capture.CaptureConditions
@@ -64,6 +70,7 @@ import pe.com.comparadorprecios.capture.Haptics
 import pe.com.comparadorprecios.capture.Lighting
 import pe.com.comparadorprecios.capture.Steadiness
 import pe.com.comparadorprecios.context.ScanPolicy
+import pe.com.comparadorprecios.data.UsageSnapshot
 import pe.com.comparadorprecios.util.ImageEncoding
 import pe.com.comparadorprecios.util.ThumbnailEncoder
 import java.io.File
@@ -79,6 +86,12 @@ fun ScanScreen(
     pendingCount: Int,
     onImageCaptured: (dataUri: String, thumbnail: ByteArray?) -> Unit,
     onError: (String) -> Unit,
+    mode: ScanMode = ScanMode.PHOTO,
+    onModeChange: (ScanMode) -> Unit = {},
+    /** Un código de barras válido y estable (ya con dígito verificador correcto). */
+    onBarcodeScanned: (String) -> Unit = {},
+    usage: UsageSnapshot? = null,
+    onOpenPremium: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var hasPermission by remember {
@@ -111,13 +124,40 @@ fun ScanScreen(
 
     var camera by remember { mutableStateOf<Camera?>(null) }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    LaunchedEffect(previewView) {
+    // Detector de códigos de barras (ML Kit, en el celular, sin internet y sin costo). Solo se conecta
+    // a la cámara en el modo «Código de barras».
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val mainExecutor = remember { ContextCompat.getMainExecutor(context) }
+    val currentOnBarcode by rememberUpdatedState(onBarcodeScanned)
+    val barcodeAnalyzer = remember {
+        BarcodeAnalyzer { code -> mainExecutor.execute { Haptics.vibrateReady(context); currentOnBarcode(code) } }
+    }
+    val imageAnalysis = remember {
+        ImageAnalysis.Builder()
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+            .also { it.setAnalyzer(analysisExecutor, barcodeAnalyzer) }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            analysisExecutor.shutdown()
+            barcodeAnalyzer.close()
+        }
+    }
+
+    LaunchedEffect(previewView, mode) {
         val provider = ProcessCameraProvider.getInstance(context).get()
         val preview = Preview.Builder().build().also {
             it.setSurfaceProvider(previewView.surfaceProvider)
         }
         provider.unbindAll()
-        camera = provider.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+        // Foto o código de barras, no los dos a la vez: algunos teléfonos no aguantan tres casos de uso juntos.
+        camera = if (mode == ScanMode.BARCODE) {
+            barcodeAnalyzer.reset()
+            provider.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageAnalysis)
+        } else {
+            provider.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+        }
         cameraProvider = provider
     }
     // La cámara queda atada al lifecycle de la Activity, no al de este composable: si se sale de
@@ -155,10 +195,15 @@ fun ScanScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+        if (mode == ScanMode.BARCODE) {
+            BarcodeReticle(modifier = Modifier.align(Alignment.Center))
+        }
         Column(
             modifier = Modifier.align(Alignment.TopCenter).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            UsageChip(usage = usage, mode = mode, onClick = onOpenPremium)
             ContextNotices(notices = policy.notices)
             if (captureAssistEnabled) {
                 ContextNotices(
@@ -183,6 +228,9 @@ fun ScanScreen(
                 .padding(top = 32.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            ScanModeToggle(mode = mode, onModeChange = onModeChange, barcodeEnabled = !policy.offline)
+            Spacer(Modifier.height(12.dp))
+            if (mode == ScanMode.PHOTO) {
             Text(
                 "¿Qué vas a escanear?",
                 color = Color.White,
@@ -218,8 +266,72 @@ fun ScanScreen(
                 color = Color.White.copy(alpha = 0.9f),
                 style = MaterialTheme.typography.bodySmall,
             )
+            } else {
+                BarcodeHint()
+            }
         }
     }
+}
+
+/** Elige cómo identificar el producto. El código de barras necesita internet (consulta las tiendas). */
+@Composable
+private fun ScanModeToggle(mode: ScanMode, onModeChange: (ScanMode) -> Unit, barcodeEnabled: Boolean) {
+    val colors = FilterChipDefaults.filterChipColors(
+        containerColor = Color.White.copy(alpha = 0.92f),
+        labelColor = MaterialTheme.colorScheme.onSurface,
+        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = MaterialTheme.colorScheme.tertiary,
+        selectedLabelColor = MaterialTheme.colorScheme.onTertiary,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onTertiary,
+        disabledContainerColor = Color.White.copy(alpha = 0.4f),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = mode == ScanMode.PHOTO,
+            onClick = { onModeChange(ScanMode.PHOTO) },
+            label = { Text("Foto") },
+            leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            colors = colors,
+            border = null,
+        )
+        FilterChip(
+            selected = mode == ScanMode.BARCODE,
+            enabled = barcodeEnabled,
+            onClick = { onModeChange(ScanMode.BARCODE) },
+            label = { Text("Código de barras") },
+            leadingIcon = { Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            colors = colors,
+            border = null,
+        )
+    }
+}
+
+/** Marco para encuadrar el código: ayuda a la persona y deja claro qué se está leyendo. */
+@Composable
+private fun BarcodeReticle(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth(0.8f)
+            .height(150.dp)
+            .border(3.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(16.dp)),
+    )
+}
+
+@Composable
+private fun BarcodeHint() {
+    Text(
+        "Apunta al código de barras del producto",
+        color = Color.White,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "Se lee solo en el celular y no gasta tu cupo de IA",
+        color = Color.White.copy(alpha = 0.9f),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Spacer(Modifier.height(20.dp))
 }
 
 /** Texto para la etapa ADAPTACIÓN del asistente de captura; `null` = todo bien, sin nada que avisar. */

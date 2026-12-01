@@ -6,6 +6,8 @@ import type { EventDispatcher } from './events/dispatcher.js';
 import { Router } from './http/router.js';
 import { PriceController } from './prices/controller.js';
 import { StoreSearchPriceProvider } from './prices/provider.js';
+import { UsageController } from './usage/controller.js';
+import { getUsage } from './usage/runtime.js';
 import { WatchController } from './watches/controller.js';
 
 export interface AppControllers {
@@ -14,12 +16,14 @@ export interface AppControllers {
   prices?: PriceController;
   /** Endpoints internos del despachador de eventos (cron / webhook / a mano). */
   events?: EventController;
+  /** Cupo diario de IA de la persona (GET /usage). */
+  usage?: UsageController;
 }
 
 /** Tabla de rutas de la API v1. Cada fila: método, ruta, quién puede llamarla y qué controlador la atiende. */
 export function buildRouter(controllers: AppControllers, auth = authenticate): Router {
   const router = new Router({ authenticate: auth });
-  const { watches, prices, events } = controllers;
+  const { watches, prices, events, usage } = controllers;
   router
     .add('POST', '/watches', 'user', watches.create)
     .add('GET', '/watches', 'user', watches.list)
@@ -35,6 +39,9 @@ export function buildRouter(controllers: AppControllers, auth = authenticate): R
       // Vercel Cron llama con GET; POST sirve para dispararlo a mano (ambos exigen CRON_SECRET).
       .add('GET', '/internal/check-due', 'cron', prices.checkDue)
       .add('POST', '/internal/check-due', 'cron', prices.checkDue);
+  }
+  if (usage) {
+    router.add('GET', '/usage', 'user', usage.status);
   }
   if (events) {
     router
@@ -62,6 +69,7 @@ function getApp(): App {
         watches: new WatchController(domain.watchService),
         prices: new PriceController(domain.priceService),
         events: new EventController(domain.dispatcher, domain.queue),
+        usage: new UsageController(getUsage()),
       }),
     };
   }

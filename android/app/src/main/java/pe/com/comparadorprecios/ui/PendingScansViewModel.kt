@@ -63,6 +63,10 @@ class PendingScansViewModel(
                 val result = processor.processAll(saveBattery)
                 _message.value = when {
                     result.needsSignIn -> "Tu sesión expiró. Inicia sesión de nuevo para procesar los pendientes."
+                    result.quotaExceeded && result.processed > 0 ->
+                        "Se procesaron ${result.processed}. Llegaste al límite diario de IA: el resto sigue pendiente hasta mañana."
+                    result.quotaExceeded ->
+                        "Llegaste al límite diario de IA: tus fotos pendientes se procesarán cuando se renueve el cupo (medianoche)."
                     result.interruptedByNetwork && result.processed > 0 ->
                         "Se procesaron ${result.processed}, pero se cortó la conexión. El resto sigue pendiente."
                     result.interruptedByNetwork -> null // sigue sin red: no vale la pena avisar

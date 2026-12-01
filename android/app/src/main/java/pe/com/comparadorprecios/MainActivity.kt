@@ -71,6 +71,10 @@ import pe.com.comparadorprecios.profile.ProfilePreferences
 import pe.com.comparadorprecios.data.InsightsPreferences
 import pe.com.comparadorprecios.data.title
 import pe.com.comparadorprecios.location.SystemLocationProvider
+import pe.com.comparadorprecios.ui.BarcodeNotFoundScreen
+import pe.com.comparadorprecios.ui.PremiumScreen
+import pe.com.comparadorprecios.ui.QuotaExceededScreen
+import pe.com.comparadorprecios.ui.ScanMode
 import pe.com.comparadorprecios.ui.ResultScreen
 import pe.com.comparadorprecios.ui.ScanScreen
 import pe.com.comparadorprecios.ui.ScanUiState
@@ -173,6 +177,10 @@ class MainActivity : ComponentActivity() {
                             val processingPending by pendingVm.processing.collectAsState()
                             val pendingMessage by pendingVm.message.collectAsState()
                             var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+                            // Foto + IA (con cupo diario) o código de barras (sin IA, sin límite).
+                            var scanMode by rememberSaveable { mutableStateOf(ScanMode.PHOTO) }
+                            val usage by vm.usage.collectAsState()
+                            LaunchedEffect(Unit) { vm.refreshUsage() }
                             val navController = rememberNavController()
                             val snackbar = remember { SnackbarHostState() }
                             val openProfile: (() -> Unit)? = if (userId != null) {
@@ -227,6 +235,18 @@ class MainActivity : ComponentActivity() {
                                                         selectedCategory = selectedCategory,
                                                         onCategoryChange = { selectedCategory = it },
                                                         pendingCount = pendingScans.size,
+                                                        // Sin conexión el código de barras no se puede consultar: se vuelve a la foto.
+                                                        mode = if (policy.offline) ScanMode.PHOTO else scanMode,
+                                                        onModeChange = { scanMode = it },
+                                                        onBarcodeScanned = { code ->
+                                                            // Sin foto no hay miniatura: una vacía basta para que el escaneo entre al historial.
+                                                            pendingThumbnail = ByteArray(0)
+                                                            vm.scanBarcode(code, saveBattery = policy.saveBattery)
+                                                        },
+                                                        usage = usage,
+                                                        onOpenPremium = {
+                                                            navController.navigate(AppRoutes.PREMIUM) { launchSingleTop = true }
+                                                        },
                                                         onImageCaptured = { uri, thumbnail ->
                                                             // Sin conexión no se llama ni a Gemini ni a las
                                                             // tiendas: la foto se encola tal cual.
@@ -277,7 +297,11 @@ class MainActivity : ComponentActivity() {
                                                 // precio → datos para ti → tiendas → mapa → confirmar.
                                                 headerTrailing = { ProductScoreBadge(extras) },
                                                 afterPriceContent = {
-                                                    item(key = "insights") { ProductInsightsCard(extras, openProfile) }
+                                                    item(key = "insights") {
+                                                        ProductInsightsCard(extras, openProfile) {
+                                                            navController.navigate(AppRoutes.PREMIUM) { launchSingleTop = true }
+                                                        }
+                                                    }
                                                 },
                                                 extraContent = {
                                                     item(key = "follow") {
@@ -312,6 +336,23 @@ class MainActivity : ComponentActivity() {
                                                 message = s.message,
                                                 onRetry = { vm.reset() },
                                                 onBack = { vm.reset() },
+                                            )
+                                            is ScanUiState.QuotaExceeded -> QuotaExceededScreen(
+                                                message = s.message,
+                                                usage = s.cuota ?: usage,
+                                                // La salida gratis: el código de barras no usa IA y no tiene límite.
+                                                onScanBarcode = { scanMode = ScanMode.BARCODE; vm.reset() },
+                                                onSeePremium = {
+                                                    vm.reset()
+                                                    navController.navigate(AppRoutes.PREMIUM) { launchSingleTop = true }
+                                                },
+                                                onBack = { vm.reset() },
+                                            )
+                                            is ScanUiState.BarcodeNotFound -> BarcodeNotFoundScreen(
+                                                code = s.code,
+                                                message = s.message,
+                                                onScanAgain = { vm.reset() },
+                                                onTakePhoto = { scanMode = ScanMode.PHOTO; vm.reset() },
                                             )
                                         }
                                         LaunchedEffect(state) {
@@ -407,7 +448,11 @@ class MainActivity : ComponentActivity() {
                                                 onBack = { navController.popBackStack() },
                                                 headerTrailing = { ProductScoreBadge(extras) },
                                                 afterPriceContent = {
-                                                    item(key = "insights") { ProductInsightsCard(extras, openProfile) }
+                                                    item(key = "insights") {
+                                                        ProductInsightsCard(extras, openProfile) {
+                                                            navController.navigate(AppRoutes.PREMIUM) { launchSingleTop = true }
+                                                        }
+                                                    }
                                                 },
                                                 extras = {
                                                     if (extras.hasChainsToLocate) {
@@ -418,6 +463,9 @@ class MainActivity : ComponentActivity() {
                                         } else {
                                             LoadingScreen()
                                         }
+                                    }
+                                    composable(AppRoutes.PREMIUM) {
+                                        PremiumScreen(usage = usage, onBack = { navController.popBackStack() })
                                     }
                                     composable(AppRoutes.PROFILE) {
                                         val id = userId

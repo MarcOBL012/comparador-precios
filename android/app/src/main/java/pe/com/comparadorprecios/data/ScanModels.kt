@@ -60,6 +60,17 @@ data class ScanResponse(
     // Confianza < 0.5 → el backend devuelve [] (no se buscaron tiendas).
     val tiendas: List<StoreResult> = emptyList(),
     val busquedaWeb: String = WEB_SEARCH_NOT_APPLICABLE,
+    /** Cupo diario de IA que queda tras este escaneo; el backend lo agrega a /api/scan. */
+    val cuota: UsageSnapshot? = null,
+    /** Solo en /api/barcode: "tienda" u "openfoodfacts". */
+    val origen: String? = null,
+)
+
+/** Búsqueda por código de barras: no usa IA, así que no gasta el cupo diario. */
+@Serializable
+data class BarcodeRequest(
+    val codigo: String,
+    val contexto: DeviceContextPayload? = null,
 )
 
 @Serializable
@@ -77,7 +88,37 @@ data class PricesResponse(
 @Serializable
 data class ErrorBody(
     val error: String = "",
+    /** Código estable del error: "codigo_no_encontrado", "cuota_agotada"... */
+    val codigo: String = "",
+    /** Solo en `cuota_agotada` (HTTP 429): cuánto lleva la persona hoy. */
+    val cuota: UsageSnapshot? = null,
 )
+
+/** Uso de una métrica de IA en el día. */
+@Serializable
+data class MetricUsage(
+    val usados: Int = 0,
+    val limite: Int = 0,
+    val restantes: Int = 0,
+)
+
+/** Plan y cupo diario de IA (GET /api/v1/usage). */
+@Serializable
+data class UsageSnapshot(
+    val plan: String = PLAN_FREE,
+    val cuotas: Map<String, MetricUsage> = emptyMap(),
+    /** Medianoche de Lima, en ISO. */
+    val reinicia: String = "",
+) {
+    val isPremium: Boolean get() = plan == PLAN_PREMIUM
+    val scans: MetricUsage? get() = cuotas[METRIC_SCAN]
+    val insights: MetricUsage? get() = cuotas[METRIC_INSIGHTS]
+}
+
+const val PLAN_FREE = "free"
+const val PLAN_PREMIUM = "premium"
+const val METRIC_SCAN = "scan_ia"
+const val METRIC_INSIGHTS = "insights_ia"
 
 const val WEB_SEARCH_NOT_APPLICABLE = "no_aplica"
 const val WEB_SEARCH_SKIPPED_FOR_BATTERY = "omitida_por_bateria"

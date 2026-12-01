@@ -10,6 +10,7 @@ import {
 } from './productInsights.js';
 import { buscarRuta, MAX_KM_A_PIE, type ModoRuta, type Ruta } from './route.js';
 import { buscarTiendasCercanas, type Coordenadas, type TiendaCercana } from './stores/nearbyStores.js';
+import type { QuotaGate } from './usage/types.js';
 
 function requireObject(body: unknown): Record<string, unknown> {
   if (typeof body !== 'object' || body === null) {
@@ -42,7 +43,7 @@ export interface InsightsResponseBody {
  * `modo` ausente o "auto" → se elige según la categoría del producto (ver modoPara).
  * `perfil` (opcional): intereses de la persona para personalizar ("Bajar azúcar", "Gaming"…).
  */
-export async function handleInsights(body: unknown): Promise<InsightsResponseBody> {
+export async function handleInsights(body: unknown, options: { quota?: QuotaGate } = {}): Promise<InsightsResponseBody> {
   const { identification, modo, perfil } = requireObject(body);
   const parsed = ProductQuerySchema.safeParse(identification);
   if (!parsed.success || `${parsed.data.marca}${parsed.data.nombre}`.trim() === '') {
@@ -52,7 +53,13 @@ export async function handleInsights(body: unknown): Promise<InsightsResponseBod
     throw new ValidationError('El campo "modo" debe ser "auto", "salud", "tecnologia" o "curiosidades".');
   }
   const modoFinal = isModo(modo) ? modo : modoPara(parsed.data.categoria);
-  return { modo: modoFinal, insights: await generateInsights(parsed.data, modoFinal, limpiarPerfil(perfil)) };
+  const release = await options.quota?.reserve();
+  try {
+    return { modo: modoFinal, insights: await generateInsights(parsed.data, modoFinal, limpiarPerfil(perfil)) };
+  } catch (err) {
+    await release?.();
+    throw err;
+  }
 }
 
 export interface NearbyStoresResponseBody {

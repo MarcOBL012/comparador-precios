@@ -21,6 +21,10 @@ class ScanRepositoryTest {
 
         override suspend fun scan(request: ScanRequest): ScanResponse = fail<ScanResponse>()
 
+        override suspend fun barcode(request: BarcodeRequest): ScanResponse = fail<ScanResponse>()
+
+        override suspend fun usage(): UsageSnapshot = fail<UsageSnapshot>()
+
         override suspend fun prices(request: PricesRequest): PricesResponse = fail<PricesResponse>()
 
         override suspend fun insights(request: InsightsRequest): InsightsResponse = fail<InsightsResponse>()

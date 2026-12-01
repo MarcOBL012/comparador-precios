@@ -4,15 +4,21 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 const { handleScanMock } = vi.hoisted(() => ({
   handleScanMock: vi.fn(),
 }));
-const { isAuthenticatedMock } = vi.hoisted(() => ({
-  isAuthenticatedMock: vi.fn(),
+const { authenticateMock } = vi.hoisted(() => ({
+  authenticateMock: vi.fn(),
+}));
+const { getUsageMock } = vi.hoisted(() => ({
+  getUsageMock: vi.fn(),
 }));
 
 vi.mock('../lib/scanHandler', () => ({
   handleScan: handleScanMock,
 }));
 vi.mock('../lib/auth', () => ({
-  isAuthenticated: isAuthenticatedMock,
+  authenticate: authenticateMock,
+}));
+vi.mock('../lib/usage/runtime', () => ({
+  getUsage: getUsageMock,
 }));
 
 import handler from '../api/scan';
@@ -22,6 +28,10 @@ function createMockRes() {
   const res = {
     statusCode: 0,
     body: undefined as unknown,
+    headers: {} as Record<string, string>,
+    setHeader(name: string, value: string) {
+      res.headers[name] = value;
+    },
     status(code: number) {
       res.statusCode = code;
       return res;
@@ -31,7 +41,7 @@ function createMockRes() {
       return res;
     },
   };
-  return res as unknown as VercelResponse & { statusCode: number; body: unknown };
+  return res as unknown as VercelResponse & { statusCode: number; body: unknown; headers: Record<string, string> };
 }
 
 function createMockReq(method: string, body: unknown): VercelRequest {
@@ -41,8 +51,10 @@ function createMockReq(method: string, body: unknown): VercelRequest {
 describe('POST /api/scan', () => {
   beforeEach(() => {
     handleScanMock.mockReset();
-    isAuthenticatedMock.mockReset();
-    isAuthenticatedMock.mockResolvedValue(true);
+    authenticateMock.mockReset();
+    authenticateMock.mockResolvedValue({ clerkId: 'user_test' });
+    getUsageMock.mockReset();
+    getUsageMock.mockReturnValue(null); // sin contador: el cupo no interviene en las pruebas anteriores
   });
 
   it('responde 405 si el método no es POST', async () => {
@@ -56,7 +68,7 @@ describe('POST /api/scan', () => {
   });
 
   it('responde 401 si no está autenticado', async () => {
-    isAuthenticatedMock.mockResolvedValue(false);
+    authenticateMock.mockResolvedValue(null);
     const req = createMockReq('POST', { image: 'data:image/jpeg;base64,ABC' });
     const res = createMockRes();
 
@@ -110,5 +122,70 @@ describe('POST /api/scan', () => {
 
     expect(res.statusCode).toBe(500);
     expect(res.body).toEqual({ error: 'Error interno del servidor.' });
+  });
+});
+
+describe('POST /api/scan con cupo diario de IA', () => {
+  const snapshot = {
+    plan: 'free',
+    reinicia: '2026-12-01T05:00:00.000Z',
+    cuotas: { scan_ia: { usados: 3, limite: 5, restantes: 2 }, insights_ia: { usados: 0, limite: 20, restantes: 20 } },
+  };
+  const usage = { reserve: vi.fn(), status: vi.fn() };
+
+  beforeEach(() => {
+    handleScanMock.mockReset();
+    authenticateMock.mockReset();
+    authenticateMock.mockResolvedValue({ clerkId: 'user_test' });
+    usage.reserve.mockReset();
+    usage.status.mockReset();
+    usage.status.mockResolvedValue(snapshot);
+    getUsageMock.mockReset();
+    getUsageMock.mockReturnValue(usage);
+  });
+
+  it('responde 429 con el estado del cupo y Retry-After cuando se agotó', async () => {
+    const { QuotaExceededError } = await import('../lib/errors');
+    handleScanMock.mockRejectedValue(new QuotaExceededError('Llegaste a tu límite', { ...snapshot, cuotas: { ...snapshot.cuotas, scan_ia: { usados: 5, limite: 5, restantes: 0 } } } as never, 3600));
+    const res = createMockRes();
+
+    await handler(createMockReq('POST', { image: 'x' }), res);
+
+    expect(res.statusCode).toBe(429);
+    expect(res.headers['Retry-After']).toBe('3600');
+    expect(res.body).toMatchObject({ codigo: 'cuota_agotada', error: 'Llegaste a tu límite', cuota: { plan: 'free', cuotas: { scan_ia: { restantes: 0 } } } });
+  });
+
+  it('agrega el cupo que queda a la respuesta exitosa, para que la app lo actualice sin otra llamada', async () => {
+    handleScanMock.mockResolvedValue({ identification: { marca: 'Gloria' }, tiendas: [], busquedaWeb: 'no_aplica' });
+    const res = createMockRes();
+
+    await handler(createMockReq('POST', { image: 'x' }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ identification: { marca: 'Gloria' }, cuota: { cuotas: { scan_ia: { restantes: 2 } } } });
+  });
+
+  it('le pasa al manejador una forma de apartar cupo a nombre de la persona autenticada', async () => {
+    handleScanMock.mockImplementation(async (_body, options) => {
+      await options.quota.reserve();
+      return { identification: {}, tiendas: [], busquedaWeb: 'no_aplica' };
+    });
+    usage.reserve.mockResolvedValue(async () => {});
+
+    await handler(createMockReq('POST', { image: 'x' }), createMockRes());
+
+    expect(usage.reserve).toHaveBeenCalledWith('user_test', 'scan_ia');
+  });
+
+  it('si el contador falla al informar el cupo, igual responde el escaneo', async () => {
+    handleScanMock.mockResolvedValue({ identification: {}, tiendas: [], busquedaWeb: 'no_aplica' });
+    usage.status.mockRejectedValue(new Error('base caída'));
+    const res = createMockRes();
+
+    await handler(createMockReq('POST', { image: 'x' }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toHaveProperty('cuota');
   });
 });
