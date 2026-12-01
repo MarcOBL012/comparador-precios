@@ -23,6 +23,7 @@ tags:
   - name: Seguimientos
   - name: Precios
   - name: Alertas
+  - name: Cupo
   - name: Interno
 paths:
   /watches:
@@ -195,6 +196,26 @@ paths:
         '400': { $ref: '#/components/responses/Validation' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /usage:
+    get:
+      tags: [Cupo]
+      summary: Plan y cupo diario de IA de la persona
+      description: |
+        Cuánto lleva usado hoy de cada métrica de IA (escaneos por foto y consejos del producto), su
+        límite según el plan y cuándo se reinicia (medianoche de Lima). El escaneo por código de barras
+        no cuenta: no usa IA. Los endpoints de IA responden 429 `cuota_agotada` al agotarse.
+      responses:
+        '200':
+          description: Cupo de hoy.
+          content:
+            application/json:
+              example:
+                plan: free
+                cuotas:
+                  scan_ia: { usados: 2, limite: 10, restantes: 8 }
+                  insights_ia: { usados: 7, limite: 20, restantes: 13 }
+                reinicia: '2026-12-01T05:00:00.000Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /internal/check-due:
     get:
       tags: [Interno]

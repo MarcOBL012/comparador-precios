@@ -21,6 +21,7 @@ import pe.com.comparadorprecios.data.InsightsMode
 import pe.com.comparadorprecios.data.InsightsModeStore
 import pe.com.comparadorprecios.data.NearbyStore
 import pe.com.comparadorprecios.data.ProductInsights
+import pe.com.comparadorprecios.data.ScanError
 import pe.com.comparadorprecios.data.ScanRepository
 import pe.com.comparadorprecios.data.StoreRoute
 import pe.com.comparadorprecios.location.LatLng
@@ -32,6 +33,9 @@ sealed interface InsightsUiState {
     /** `modo` es el que realmente usó el backend (con "auto" puede ser salud, tecnología…). */
     data class Ready(val modo: String, val insights: ProductInsights) : InsightsUiState
     data object Failed : InsightsUiState
+
+    /** Se agotó el cupo diario de consejos (HTTP 429): no es un error, y reintentar no sirve hasta mañana. */
+    data class QuotaExceeded(val message: String) : InsightsUiState
 }
 
 sealed interface RouteUiState {
@@ -126,6 +130,8 @@ class ProductExtrasViewModel(
                 InsightsUiState.Ready(response.modo, response.insights).also { cache[key] = it }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: ScanError.QuotaExceeded) {
+                InsightsUiState.QuotaExceeded(e.message ?: "Llegaste a tu límite diario de consejos.")
             } catch (e: Exception) {
                 InsightsUiState.Failed
             }

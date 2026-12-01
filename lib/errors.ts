@@ -1,3 +1,5 @@
+import type { UsageSnapshot } from './usage/types.js';
+
 export interface FieldIssue {
   campo: string;
   mensaje: string;
@@ -70,6 +72,21 @@ export class RateLimitedError extends Error {
   ) {
     super(message);
     this.name = 'RateLimitedError';
+  }
+}
+
+/**
+ * 429: se agotó el cupo diario de IA. Lleva el estado del cupo para que la app lo muestre y el
+ * tiempo hasta el reinicio (medianoche de Lima) para el encabezado Retry-After.
+ */
+export class QuotaExceededError extends Error {
+  constructor(
+    message: string,
+    public readonly cuota: UsageSnapshot,
+    public readonly retryAfterSeconds: number
+  ) {
+    super(message);
+    this.name = 'QuotaExceededError';
   }
 }
 

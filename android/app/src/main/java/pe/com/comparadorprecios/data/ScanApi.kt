@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.POST
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -18,6 +19,14 @@ import java.util.concurrent.TimeUnit
 interface ScanApi {
     @POST("api/scan")
     suspend fun scan(@Body request: ScanRequest): ScanResponse
+
+    /** Identifica por código de barras buscándolo en las tiendas: sin IA, sin gastar el cupo diario. */
+    @POST("api/barcode")
+    suspend fun barcode(@Body request: BarcodeRequest): ScanResponse
+
+    /** Plan y cupo diario de IA de la persona. */
+    @GET("api/v1/usage")
+    suspend fun usage(): UsageSnapshot
 
     /** Precios de un producto ya identificado, sin foto (lista de compras, revisar precio en historial). */
     @POST("api/prices")

@@ -23,6 +23,8 @@ class PendingScanProcessor(
         val interruptedByNetwork: Boolean = false,
         /** La sesión expiró: hay que iniciar sesión otra vez antes de reintentar. */
         val needsSignIn: Boolean = false,
+        /** Se agotó el cupo diario de IA: las fotos que quedan siguen pendientes, sin error, hasta que se renueve. */
+        val quotaExceeded: Boolean = false,
     ) {
         val touched: Boolean get() = processed > 0 || failed > 0
     }
@@ -50,6 +52,10 @@ class PendingScanProcessor(
             } catch (e: ScanError.Network) {
                 // Sigue sin haber red: se deja la cola intacta para el próximo intento.
                 return result.copy(interruptedByNetwork = true)
+            } catch (e: ScanError.QuotaExceeded) {
+                // No es culpa de la foto: no se marca con error ni se descarta. Se corta aquí (las demás
+                // tampoco pasarían hoy) y la cola sigue intacta para cuando el cupo se renueve.
+                return result.copy(quotaExceeded = true)
             } catch (e: ScanError.Unauthorized) {
                 pending.markError(scan.id, "Tu sesión expiró. Inicia sesión y reintenta.")
                 return result.copy(failed = result.failed + 1, needsSignIn = true)

@@ -10,6 +10,12 @@ sealed class ScanError(message: String, cause: Throwable? = null) : RuntimeExcep
     class Unauthorized(message: String) : ScanError(message)
     class Server(message: String) : ScanError(message)
     class Network(message: String, cause: Throwable? = null) : ScanError(message, cause)
+
+    /** HTTP 429: se agotó el cupo diario de IA. `cuota` trae el plan y el uso para mostrarlo. */
+    class QuotaExceeded(message: String, val cuota: UsageSnapshot?) : ScanError(message)
+
+    /** Ni las tiendas ni la base abierta conocen ese código: hay que identificarlo con una foto. */
+    class BarcodeNotFound(message: String) : ScanError(message)
 }
 
 class ScanRepository(private val api: ScanApi) {
@@ -23,6 +29,17 @@ class ScanRepository(private val api: ScanApi) {
                 "La imagen no es válida. Toma otra foto (JPG/PNG, menos de ~3 MB). ${detail.orEmpty()}".trim()
             },
         ) { api.scan(ScanRequest(imageDataUri, contexto, categoria)) }
+
+    /** Sin IA: busca el código exacto en las tiendas. No consume el cupo diario. */
+    suspend fun barcode(code: String, contexto: DeviceContextPayload? = null): ScanResponse =
+        mapErrors(
+            validationMessage = { "No se leyó bien el código de barras. Vuelve a escanearlo." },
+            badGatewayMessage = "No pudimos consultar las tiendas ahora. Reintenta en unos minutos.",
+        ) { api.barcode(BarcodeRequest(code, contexto)) }
+
+    /** Plan y cupo diario de IA, para el indicador de la cámara. */
+    suspend fun usage(): UsageSnapshot =
+        mapErrors(validationMessage = { "No se pudo leer tu cupo." }) { api.usage() }
 
     suspend fun prices(identification: Identification, contexto: DeviceContextPayload? = null): PricesResponse =
         mapErrors(
@@ -44,17 +61,37 @@ class ScanRepository(private val api: ScanApi) {
             validationMessage = { "No se pudo buscar tiendas con esa ubicación." },
         ) { api.nearbyStores(NearbyStoresRequest(cadenas, lat, lng)) }
 
-    private suspend fun <T> mapErrors(validationMessage: (detail: String?) -> String, call: suspend () -> T): T {
+    private suspend fun <T> mapErrors(
+        validationMessage: (detail: String?) -> String,
+        /** Qué decir si falla un servicio externo (502); por defecto, el de la identificación por foto. */
+        badGatewayMessage: String? = null,
+        call: suspend () -> T,
+    ): T {
         try {
             return call()
         } catch (e: HttpException) {
-            val detail = e.response()?.errorBody()?.string()?.take(300)
+            val raw = e.response()?.errorBody()?.string() // el cuerpo solo se puede leer una vez
+            val detail = raw?.take(300)
+            val body = raw?.let { runCatching { RetrofitProvider.json.decodeFromString<ErrorBody>(it) }.getOrNull() }
             throw when (e.code()) {
                 400 -> ScanError.Validation(validationMessage(detail))
                 401 -> ScanError.Unauthorized("Tu sesión expiró. Inicia sesión de nuevo.")
-                502 -> ScanError.IdentificationFailed(
-                    "No se pudo identificar el producto. Reintenta con mejor luz y el empaque visible."
+                404 -> if (body?.codigo == "codigo_no_encontrado") {
+                    ScanError.BarcodeNotFound(body.error.ifBlank { "No encontramos ese código de barras." })
+                } else {
+                    ScanError.Server("No se encontró lo que buscabas (404).")
+                }
+                429 -> ScanError.QuotaExceeded(
+                    body?.error?.takeIf { it.isNotBlank() } ?: "Llegaste a tu límite diario. Se reinicia a medianoche.",
+                    body?.cuota,
                 )
+                502 -> if (badGatewayMessage != null) {
+                    ScanError.Server(badGatewayMessage)
+                } else {
+                    ScanError.IdentificationFailed(
+                        "No se pudo identificar el producto. Reintenta con mejor luz y el empaque visible."
+                    )
+                }
                 else -> ScanError.Server("Error del servidor (${e.code()}). Reintenta en unos segundos.")
             }
         } catch (e: IOException) {

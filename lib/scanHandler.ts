@@ -3,6 +3,7 @@ import { identifyProduct } from './identifyProduct.js';
 import { ProductQuerySchema, type ProductIdentification, type ProductQuery } from './productIdentification.js';
 import { isCategoria, parseDeviceContext, searchStores, type WebSearchStatus } from './searchStores.js';
 import type { StoreResult } from './stores/types.js';
+import type { QuotaGate } from './usage/types.js';
 
 const DATA_URI_PATTERN = /^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
 const MAX_IMAGE_BASE64_LENGTH = 4_000_000; // ~3MB decoded; stays under Vercel's 4.5MB request body limit
@@ -26,7 +27,12 @@ function requireObject(body: unknown): Record<string, unknown> {
   return body as Record<string, unknown>;
 }
 
-export async function handleScan(body: unknown): Promise<ScanResponseBody> {
+export interface ScanOptions {
+  /** Cupo diario de IA: se aparta un uso justo antes de llamar a Gemini y se devuelve si Gemini falla. */
+  quota?: QuotaGate;
+}
+
+export async function handleScan(body: unknown, options: ScanOptions = {}): Promise<ScanResponseBody> {
   const { image, contexto, categoria } = requireObject(body);
   // Opcional y solo una pista: una categoría desconocida se ignora en vez de rechazar la foto.
   const categoriaElegida = isCategoria(categoria) ? categoria : null;
@@ -39,10 +45,13 @@ export async function handleScan(body: unknown): Promise<ScanResponseBody> {
     throw new ValidationError('La imagen es demasiado grande. Usa una foto comprimida de menos de 3MB.');
   }
 
+  // Recién aquí (ya validada la foto) se aparta el uso: una petición inválida no gasta cupo.
+  const release = await options.quota?.reserve();
   let identification: ProductIdentification;
   try {
     identification = await identifyProduct(image, categoriaElegida);
   } catch (err) {
+    await release?.(); // la IA falló: no es culpa de la persona y no debe contar
     throw new IdentificationError('No se pudo identificar el producto a partir de la imagen.', err);
   }
 

@@ -4,16 +4,22 @@ const { generateTextMock, objectMock } = vi.hoisted(() => ({
   generateTextMock: vi.fn(),
   objectMock: vi.fn((config: unknown) => ({ __schemaConfig: config })),
 }));
-const { isAuthenticatedMock } = vi.hoisted(() => ({
-  isAuthenticatedMock: vi.fn(),
+const { authenticateMock } = vi.hoisted(() => ({
+  authenticateMock: vi.fn(),
 }));
 
 vi.mock('ai', () => ({
   generateText: generateTextMock,
   Output: { object: objectMock },
 }));
+// Sin base de datos en esta prueba: el cupo diario se desactiva (el endpoint sigue funcionando sin él).
+vi.mock('../lib/usage/runtime', () => ({
+  getUsage: () => {
+    throw new Error('sin base de datos en esta prueba');
+  },
+}));
 vi.mock('../lib/auth', () => ({
-  isAuthenticated: isAuthenticatedMock,
+  authenticate: authenticateMock,
 }));
 
 import handler from '../api/scan';
@@ -49,8 +55,8 @@ describe('POST /api/scan (integración completa: scanHandler, identifyProduct y 
   beforeEach(() => {
     generateTextMock.mockReset();
     fetchMock.mockReset();
-    isAuthenticatedMock.mockReset();
-    isAuthenticatedMock.mockResolvedValue(true);
+    authenticateMock.mockReset();
+    authenticateMock.mockResolvedValue({ clerkId: 'user_test' });
     vi.stubGlobal('fetch', fetchMock);
   });
 

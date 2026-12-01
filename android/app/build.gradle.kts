@@ -98,6 +98,9 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
 
+    // Lector de códigos de barras: corre en el celular (sin internet y sin costo). Modelo incluido en la app.
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
     // Red — Retrofit + OkHttp (timeout 60s: el backend tiene maxDuration = 60).
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-kotlinx-serialization:2.11.0")

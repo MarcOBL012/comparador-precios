@@ -2,6 +2,7 @@ package pe.com.comparadorprecios.ui
 
 import pe.com.comparadorprecios.data.Identification
 import pe.com.comparadorprecios.data.StoreResult
+import pe.com.comparadorprecios.data.UsageSnapshot
 
 /** Estados de la pantalla de escaneo → resultados (spec + HANDOFF). */
 sealed interface ScanUiState {
@@ -25,4 +26,10 @@ sealed interface ScanUiState {
     ) : ScanUiState
 
     data class Error(val message: String) : ScanUiState
+
+    /** Se agotó el cupo diario de IA (HTTP 429). `cuota` trae el plan y el uso para mostrarlo. */
+    data class QuotaExceeded(val message: String, val cuota: UsageSnapshot?) : ScanUiState
+
+    /** Ninguna tienda reconoce ese código de barras: se ofrece identificarlo con una foto. */
+    data class BarcodeNotFound(val code: String, val message: String) : ScanUiState
 }

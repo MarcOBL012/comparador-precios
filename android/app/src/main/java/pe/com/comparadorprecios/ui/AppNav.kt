@@ -33,10 +33,11 @@ object AppRoutes {
     const val DETAIL_ARG = "scanId"
     const val DETAIL = "detail/{$DETAIL_ARG}"
     const val PROFILE = "profile"
+    const val PREMIUM = "premium"
     fun detailRoute(id: Long): String = "detail/$id"
 
     /** Pantallas de "profundidad": sin barras, con su propio botón de volver. */
-    val FULL_SCREEN = setOf(DETAIL, PROFILE)
+    val FULL_SCREEN = setOf(DETAIL, PROFILE, PREMIUM)
 }
 
 private data class BottomDestination(val route: String, val label: String, val icon: ImageVector)

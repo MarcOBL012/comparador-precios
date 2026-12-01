@@ -2,6 +2,7 @@ package pe.com.comparadorprecios.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,6 +10,8 @@ import kotlinx.coroutines.launch
 import pe.com.comparadorprecios.data.DeviceContextPayload
 import pe.com.comparadorprecios.data.ScanError
 import pe.com.comparadorprecios.data.ScanRepository
+import pe.com.comparadorprecios.data.ScanResponse
+import pe.com.comparadorprecios.data.UsageSnapshot
 import pe.com.comparadorprecios.data.WEB_SEARCH_SKIPPED_FOR_BATTERY
 import pe.com.comparadorprecios.data.isLowConfidence
 import pe.com.comparadorprecios.util.PriceSorting
@@ -20,8 +23,25 @@ class ScanViewModel(
     private val _state = MutableStateFlow<ScanUiState>(ScanUiState.Idle)
     val state: StateFlow<ScanUiState> = _state.asStateFlow()
 
+    /** Plan y cupo diario de IA; null hasta que el servidor responde (o si no hay red). */
+    private val _usage = MutableStateFlow<UsageSnapshot?>(null)
+    val usage: StateFlow<UsageSnapshot?> = _usage.asStateFlow()
+
     fun reset() {
         _state.value = ScanUiState.Idle
+    }
+
+    /** Lee el cupo de hoy. Si falla, el indicador simplemente no se muestra: no es crítico. */
+    fun refreshUsage() {
+        viewModelScope.launch {
+            try {
+                _usage.value = repository.usage()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // sin red o servidor caído: se mantiene el último valor conocido
+            }
+        }
     }
 
     /**
@@ -43,12 +63,23 @@ class ScanViewModel(
         }
     }
 
+    /** Foto + IA: cuenta contra el cupo diario. */
     fun scan(imageDataUri: String, saveBattery: Boolean = false, categoria: String? = null) {
+        launchScan { repository.scan(imageDataUri, DeviceContextPayload(ahorroBateria = saveBattery), categoria) }
+    }
+
+    /** Código de barras + tiendas: sin IA, no gasta cupo. */
+    fun scanBarcode(code: String, saveBattery: Boolean = false) {
+        launchScan(barcode = code) { repository.barcode(code, DeviceContextPayload(ahorroBateria = saveBattery)) }
+    }
+
+    private fun launchScan(barcode: String? = null, call: suspend () -> ScanResponse) {
         if (_state.value is ScanUiState.Loading) return
         _state.value = ScanUiState.Loading
         viewModelScope.launch {
             try {
-                val response = repository.scan(imageDataUri, DeviceContextPayload(ahorroBateria = saveBattery), categoria)
+                val response = call()
+                response.cuota?.let { _usage.value = it }
                 _state.value = if (response.identification.isLowConfidence()) {
                     ScanUiState.LowConfidence(response.identification)
                 } else {
@@ -62,6 +93,17 @@ class ScanViewModel(
                 _state.value = ScanUiState.Unauthorized(
                     e.message ?: "Tu sesión expiró. Inicia sesión de nuevo."
                 )
+            } catch (e: ScanError.QuotaExceeded) {
+                e.cuota?.let { _usage.value = it }
+                _state.value = ScanUiState.QuotaExceeded(
+                    e.message ?: "Llegaste a tu límite diario.",
+                    e.cuota ?: _usage.value,
+                )
+            } catch (e: ScanError.BarcodeNotFound) {
+                _state.value = ScanUiState.BarcodeNotFound(
+                    code = barcode.orEmpty(),
+                    message = e.message ?: "No encontramos ese código de barras.",
+                )
             } catch (e: ScanError.Validation) {
                 _state.value = ScanUiState.Error(
                     e.message ?: "La imagen no es válida. Toma otra foto."
@@ -72,6 +114,8 @@ class ScanViewModel(
                 )
             } catch (e: ScanError) {
                 _state.value = ScanUiState.Error(e.message ?: "Ocurrió un error. Reintenta.")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.value = ScanUiState.Error("Error inesperado. Reintenta.")
             }

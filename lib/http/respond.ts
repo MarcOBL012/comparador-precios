@@ -2,6 +2,7 @@ import {
   ConfigError,
   ConflictError,
   NotFoundError,
+  QuotaExceededError,
   RateLimitedError,
   UnauthorizedError,
   UnprocessableError,
@@ -9,6 +10,7 @@ import {
   ValidationError,
   type FieldIssue,
 } from '../errors.js';
+import type { UsageSnapshot } from '../usage/types.js';
 
 export interface HttpResult {
   status: number;
@@ -30,6 +32,8 @@ interface ErrorBody {
   /** Código estable para que el cliente decida qué hacer sin leer el texto. */
   codigo: string;
   detalles?: FieldIssue[];
+  /** Solo en `cuota_agotada`: el estado del cupo, para que el cliente lo muestre sin otra llamada. */
+  cuota?: UsageSnapshot;
 }
 
 function errorResult(status: number, body: ErrorBody, headers?: Record<string, string>): HttpResult {
@@ -58,6 +62,11 @@ export function toErrorResult(err: unknown): HttpResult {
   }
   if (err instanceof RateLimitedError) {
     return errorResult(429, { error: err.message, codigo: 'demasiadas_consultas' }, {
+      'Retry-After': String(err.retryAfterSeconds),
+    });
+  }
+  if (err instanceof QuotaExceededError) {
+    return errorResult(429, { error: err.message, codigo: 'cuota_agotada', cuota: err.cuota }, {
       'Retry-After': String(err.retryAfterSeconds),
     });
   }

@@ -64,6 +64,8 @@ Sin internet la cámara **no se bloquea**: la foto se guarda y se procesa sola a
 | Qué tiendas por categoría | `ROUTES` en [lib/searchStores.ts](lib/searchStores.ts) |
 | Agregar una tienda VTEX | archivo nuevo en `lib/stores/` + entrada en `DIRECT_STORES` y `ROUTES` de `lib/searchStores.ts` |
 | Reglas de red/batería | `ContextPolicy` en `android/.../context/DeviceContext.kt` |
+| Límite diario de IA / planes | `lib/usage/plans.ts` (límites, `QUOTA_*` en Vercel), `lib/usage/service.ts`; migración 007; en la app `ui/QuotaScreens.kt` (el Premium es solo pantalla, no hay cobro) |
+| Código de barras | `lib/barcode/` + `api/barcode.ts` (backend, busca el EAN exacto en las tiendas, sin IA); `capture/BarcodeAnalyzer.kt` y `BarcodeStabilizer.kt` (app, ML Kit) |
 | Cola sin conexión | `android/.../pending/` (repo, procesador) + `ui/PendingScansViewModel.kt` |
 | Colores de la app | `android/.../ui/Theme.kt` (verde = ahorro, naranja = acción, rojo = subió) |
 | Probar búsqueda real sin IA | `npx tsx scripts/verify-stores.ts` (con `SERPER_API_KEY` en el entorno para Google Shopping) |
