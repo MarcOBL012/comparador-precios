@@ -1,6 +1,6 @@
 import { authenticate } from './auth.js';
 import { buildDomain, isEventAlertsEnabled } from './compose.js';
-import { getSql } from './db/client.js';
+import { closeSql, getSql } from './db/client.js';
 import { EventController } from './events/controller.js';
 import type { EventDispatcher } from './events/dispatcher.js';
 import { Router } from './http/router.js';
@@ -94,5 +94,11 @@ function getApp(): App {
 }
 
 export const getRouter = (): Router => getApp().router;
+
+/** Suelta la conexión y la composición cacheada; la siguiente petición arma todo de nuevo con una conexión fresca. */
+export async function releaseConnections(): Promise<void> {
+  cached = undefined;
+  await closeSql();
+}
 /** Lo usa el servidor local para correr el despachador en bucle (en Vercel lo disparan el cron o un webhook). */
 export const getDispatcher = (): EventDispatcher => getApp().dispatcher;

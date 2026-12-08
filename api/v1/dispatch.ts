@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getRouter } from '../../lib/app.js';
+import { getRouter, releaseConnections } from '../../lib/app.js';
 import { toErrorResult } from '../../lib/http/respond.js';
 
 // Un solo punto de entrada para toda la API v1: el router interno reparte a cada controlador.
@@ -33,5 +33,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.end();
   } else {
     res.json(result.body);
+  }
+
+  // Las rutas internas las llama un cron cada minuto: Vercel congela la función entre llamadas y la conexión
+  // abierta puede quedar muerta del lado del pooler. Se cierra al terminar para empezar siempre con una nueva.
+  if (path.startsWith('/internal/')) {
+    await releaseConnections();
   }
 }
