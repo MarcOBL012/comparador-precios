@@ -30,7 +30,7 @@ describe.each([
 
     const result = await buscar(query);
 
-    expect(searchVtexStoreMock).toHaveBeenCalledWith({ baseUrl, storeName, timeoutMs: 5000 }, query);
+    expect(searchVtexStoreMock).toHaveBeenCalledWith({ baseUrl, storeName, timeoutMs: 5000 }, query, undefined);
     expect(result).toEqual(match);
   });
 });

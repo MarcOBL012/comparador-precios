@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   metro: vi.fn(),
   oechsle: vi.fn(),
   promart: vi.fn(),
+  shopstar: vi.fn(),
+  officialStore: vi.fn(),
   googleShopping: vi.fn(),
   googleSearch: vi.fn(),
 }));
@@ -15,9 +17,12 @@ vi.mock('../lib/stores/wong', () => ({ buscarWong: mocks.wong }));
 vi.mock('../lib/stores/metro', () => ({ buscarMetro: mocks.metro }));
 vi.mock('../lib/stores/oechsle', () => ({ buscarOechsle: mocks.oechsle }));
 vi.mock('../lib/stores/promart', () => ({ buscarPromart: mocks.promart }));
+vi.mock('../lib/stores/shopstar', () => ({ buscarShopstar: mocks.shopstar }));
+vi.mock('../lib/stores/officialStores', () => ({ buscarTiendaOficial: mocks.officialStore }));
 vi.mock('../lib/stores/googleShopping', () => ({ buscarEnGoogleShopping: mocks.googleShopping }));
 vi.mock('../lib/stores/googleSearch', () => ({ buscarLinkComoUltimoRecurso: mocks.googleSearch }));
 
+import { breakers } from '../lib/resilience/circuitBreaker';
 import { parseDeviceContext, routeFor, searchStores } from '../lib/searchStores';
 import type { ProductQuery } from '../lib/productIdentification';
 
@@ -32,7 +37,7 @@ describe('routeFor', () => {
   });
 
   it('manda tecnología a tiendas por departamento, con búsqueda web', () => {
-    expect(routeFor('tecnologia')).toEqual({ tiendas: ['Plaza Vea', 'Oechsle', 'Promart'], web: true });
+    expect(routeFor('tecnologia')).toEqual({ tiendas: ['Plaza Vea', 'Oechsle', 'Promart', 'Shopstar'], web: true });
   });
 
   it('trata una categoría desconocida (escaneos antiguos) como "otros"', () => {
@@ -41,7 +46,7 @@ describe('routeFor', () => {
 
   it('con dos categorías distintas consulta las tiendas de ambas, sin repetir', () => {
     expect(routeFor('tecnologia', 'abarrotes')).toEqual({
-      tiendas: ['Plaza Vea', 'Oechsle', 'Promart', 'Wong', 'Metro'],
+      tiendas: ['Plaza Vea', 'Oechsle', 'Promart', 'Shopstar', 'Wong', 'Metro'],
       web: true,
     });
   });
@@ -57,12 +62,14 @@ describe('parseDeviceContext', () => {
 
 describe('searchStores', () => {
   beforeEach(() => {
+    breakers.reset();
     for (const mock of Object.values(mocks)) {
       mock.mockReset();
       mock.mockResolvedValue(null);
     }
     mocks.googleShopping.mockResolvedValue([WEB_OFFER]);
     mocks.googleSearch.mockResolvedValue([]);
+    mocks.officialStore.mockResolvedValue([]);
   });
 
   it('consulta solo los supermercados para abarrotes y no gasta la búsqueda web', async () => {
@@ -86,8 +93,8 @@ describe('searchStores', () => {
     const result = await searchStores(MOUSE, NORMAL, { serperApiKey: 'key' });
 
     expect(result.busquedaWeb).toBe('realizada');
-    expect(result.tiendas.map((t) => t.tienda)).toEqual(['Plaza Vea', 'Oechsle', 'Promart', 'Sodimac']);
-    expect(mocks.googleShopping).toHaveBeenCalledWith(MOUSE, { apiKey: 'key', excluir: ['Plaza Vea', 'Oechsle', 'Promart'] });
+    expect(result.tiendas.map((t) => t.tienda)).toEqual(['Plaza Vea', 'Oechsle', 'Promart', 'Shopstar', 'Sodimac']);
+    expect(mocks.googleShopping).toHaveBeenCalledWith(MOUSE, { apiKey: 'key', excluir: ['Plaza Vea', 'Oechsle', 'Promart', 'Shopstar'] });
     expect(mocks.wong).not.toHaveBeenCalled();
     expect(mocks.googleSearch).not.toHaveBeenCalled();
   });
@@ -103,7 +110,7 @@ describe('searchStores', () => {
     const result = await searchStores(MOUSE, { ahorroBateria: true }, { serperApiKey: 'key' });
 
     expect(result.busquedaWeb).toBe('omitida_por_bateria');
-    expect(result.tiendas).toHaveLength(3);
+    expect(result.tiendas).toHaveLength(4);
     expect(mocks.googleShopping).not.toHaveBeenCalled();
   });
 
@@ -121,7 +128,7 @@ describe('searchStores', () => {
     const result = await searchStores(MOUSE, NORMAL, { serperApiKey: 'key' });
 
     expect(result.busquedaWeb).toBe('error');
-    expect(result.tiendas).toHaveLength(3);
+    expect(result.tiendas).toHaveLength(4);
     expect(mocks.googleSearch).not.toHaveBeenCalled();
   });
 
@@ -134,7 +141,7 @@ describe('searchStores', () => {
     const result = await searchStores(MOUSE, NORMAL, { serperApiKey: 'key' });
 
     expect(result.busquedaWeb).toBe('realizada');
-    expect(result.tiendas.map((t) => t.tienda)).toEqual(['Plaza Vea', 'Oechsle', 'Promart', 'Tottus']);
+    expect(result.tiendas.map((t) => t.tienda)).toEqual(['Plaza Vea', 'Oechsle', 'Promart', 'Shopstar', 'Tottus']);
     expect(result.tiendas.at(-1)).toEqual({
       tienda: 'Tottus',
       estado: 'encontrado',
@@ -142,7 +149,7 @@ describe('searchStores', () => {
       url: 'https://tottus.pe/p/1',
       fuente: 'busqueda_web',
     });
-    expect(mocks.googleSearch).toHaveBeenCalledWith(MOUSE, { apiKey: 'key', excluir: ['Plaza Vea', 'Oechsle', 'Promart'] });
+    expect(mocks.googleSearch).toHaveBeenCalledWith(MOUSE, { apiKey: 'key', excluir: ['Plaza Vea', 'Oechsle', 'Promart', 'Shopstar'] });
   });
 
   it('si ni Shopping ni el último recurso encuentran nada, solo quedan las tiendas directas', async () => {
@@ -152,7 +159,7 @@ describe('searchStores', () => {
     const result = await searchStores(MOUSE, NORMAL, { serperApiKey: 'key' });
 
     expect(result.busquedaWeb).toBe('realizada');
-    expect(result.tiendas.map((t) => t.tienda)).toEqual(['Plaza Vea', 'Oechsle', 'Promart']);
+    expect(result.tiendas.map((t) => t.tienda)).toEqual(['Plaza Vea', 'Oechsle', 'Promart', 'Shopstar']);
   });
 
   it('si el último recurso falla, se marca error pero las tiendas directas se devuelven igual', async () => {
@@ -163,7 +170,7 @@ describe('searchStores', () => {
     const result = await searchStores(MOUSE, NORMAL, { serperApiKey: 'key' });
 
     expect(result.busquedaWeb).toBe('error');
-    expect(result.tiendas).toHaveLength(3);
+    expect(result.tiendas).toHaveLength(4);
   });
 
   it('marca como error la tienda que falla sin afectar a las demás', async () => {
@@ -172,5 +179,16 @@ describe('searchStores', () => {
     const result = await searchStores(LECHE, NORMAL, { serperApiKey: 'key' });
 
     expect(result.tiendas[1]).toEqual({ tienda: 'Wong', estado: 'error', mensaje: 'timeout de red' });
+  });
+
+  it('una tienda que falla varias veces seguidas deja de consultarse un rato y no hace esperar al escaneo', async () => {
+    mocks.wong.mockRejectedValue(new Error('timeout de red'));
+
+    for (let i = 0; i < 3; i++) await searchStores(LECHE, NORMAL, { serperApiKey: 'key' });
+    const result = await searchStores(LECHE, NORMAL, { serperApiKey: 'key' });
+
+    expect(mocks.wong).toHaveBeenCalledTimes(3); // la cuarta vez ya no se llama
+    expect(result.tiendas[1]).toMatchObject({ tienda: 'Wong', estado: 'error', mensaje: expect.stringContaining('no está respondiendo') });
+    expect(mocks.plazaVea).toHaveBeenCalledTimes(4); // las demás siguen funcionando
   });
 });

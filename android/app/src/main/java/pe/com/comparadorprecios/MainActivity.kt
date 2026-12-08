@@ -2,7 +2,13 @@ package pe.com.comparadorprecios
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -45,6 +51,8 @@ import pe.com.comparadorprecios.pending.PendingScanProcessor
 import pe.com.comparadorprecios.pending.PendingScanRepository
 import pe.com.comparadorprecios.shopping.ShoppingListRepository
 import pe.com.comparadorprecios.ui.AppBottomBar
+import pe.com.comparadorprecios.push.PushRegistrar
+import pe.com.comparadorprecios.push.SharedPrefsPushStore
 import pe.com.comparadorprecios.ui.AppFlowState
 import pe.com.comparadorprecios.ui.AppRoutes
 import pe.com.comparadorprecios.ui.AppTopBar
@@ -143,6 +151,16 @@ class MainActivity : ComponentActivity() {
                                     )
                                 )
                             }
+                            // Avisos de bajada de precio (Firebase). Sin google-services.json no hace nada.
+                            val pushRegistrar = remember {
+                                PushRegistrar.create(
+                                    context,
+                                    RetrofitProvider.createWatchApi(baseUrl = BuildConfig.SCAN_BASE_URL, debug = BuildConfig.DEBUG),
+                                )
+                            }
+                            val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                                if (granted) scope.launch { pushRegistrar.register() }
+                            }
                             val repository = remember {
                                 ScanRepository(
                                     RetrofitProvider.create(
@@ -181,6 +199,21 @@ class MainActivity : ComponentActivity() {
                             var scanMode by rememberSaveable { mutableStateOf(ScanMode.PHOTO) }
                             val usage by vm.usage.collectAsState()
                             LaunchedEffect(Unit) { vm.refreshUsage() }
+                            LaunchedEffect(userId) {
+                                if (userId == null) return@LaunchedEffect
+                                val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                if (needsPermission) {
+                                    // Se pide una sola vez: insistir en cada apertura molesta y Android lo corta tras dos rechazos.
+                                    val store = SharedPrefsPushStore(context)
+                                    if (!store.permissionAsked) {
+                                        store.permissionAsked = true
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                } else {
+                                    pushRegistrar.register()
+                                }
+                            }
                             val navController = rememberNavController()
                             val snackbar = remember { SnackbarHostState() }
                             val openProfile: (() -> Unit)? = if (userId != null) {
@@ -206,7 +239,8 @@ class MainActivity : ComponentActivity() {
                                 topBar = {
                                     AppTopBar(
                                         navController = navController,
-                                        onSignOut = { scope.launch { Clerk.auth.signOut() } },
+                                        // Primero se da de baja el celular (necesita la sesión) y recién después se cierra.
+                                        onSignOut = { scope.launch { pushRegistrar.unregister(); Clerk.auth.signOut() } },
                                     )
                                 },
                                 bottomBar = { AppBottomBar(navController) },
@@ -270,6 +304,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                             is ScanUiState.LowConfidence -> LowConfidenceScreen(
                                                 identification = s.identification,
+                                                mensaje = s.mensaje,
                                                 manualName = manualName,
                                                 onManualNameChange = { manualName = it },
                                                 onRetake = { vm.reset() },
@@ -287,6 +322,7 @@ class MainActivity : ComponentActivity() {
                                                 tiendas = s.tiendas,
                                                 onNewScan = { vm.reset() },
                                                 webSearchSkipped = s.webSearchSkipped,
+                                                sinResultados = s.sinResultados,
                                                 onAddToList = {
                                                     scope.launch {
                                                         shoppingListRepository.add(s.identification, s.tiendas)

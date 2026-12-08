@@ -18,3 +18,6 @@ android/.idea/
 skills-lock.json
 
 docs/superpowers/
+
+# Firebase: se descarga de la consola de cada persona; no se versiona (ver README §6)
+android/app/google-services.json

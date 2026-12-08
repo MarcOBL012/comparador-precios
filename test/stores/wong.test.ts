@@ -32,7 +32,8 @@ describe('buscarWong', () => {
 
     expect(searchVtexStoreMock).toHaveBeenCalledWith(
       { baseUrl: 'https://www.wong.pe', storeName: 'Wong', timeoutMs: 5000 },
-      identification
+      identification,
+      undefined
     );
   });
 

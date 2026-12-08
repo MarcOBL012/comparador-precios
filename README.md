@@ -204,6 +204,36 @@ POST /api/barcode   { "codigo": "7751271034098" }
 
 Los valores se ajustan con `QUOTA_<PLAN>_<METRICA>` (ver `.env.example`). El **cobro del Premium no existe** (es un trabajo de clase): en la app es solo una pantalla informativa, y el plan de una persona lo cambia el equipo con `update app_users set plan = 'premium' where clerk_id = '...'`. Requiere la migración 007; sin ella la cuota falla «abierta» (deja usar la IA) y no se cae nada.
 
+## 5. Búsqueda de tiendas: cómo decide y por qué no encuentra algo
+
+El flujo es `identificar → decidir tiendas → buscar → emparejar → explicar`.
+
+- **Identificación (Gemini).** Además de marca, nombre, presentación, categoría y tipo, devuelve el **modelo** y una **ficha de especificaciones** según la categoría (`SPEC_GUIDE` en `lib/identifyProduct.ts`: RAM y pantalla para tecnología, talla y suela para moda, sabor y contenido para abarrotes...). Un producto sin empaque (zapatilla, laptop) se identifica por logotipo y forma con confianza media, no con cero.
+- **Umbral de confianza: 0.5.** Por debajo no se consulta ninguna tienda y la respuesta trae `lowConfidence: true` más una explicación; la app lee ese campo en vez de repetir el número.
+- **Tiendas por categoría** (`ROUTES` en `lib/searchStores.ts`): supermercados (Plaza Vea, Wong, Metro) para alimentos y limpieza; Plaza Vea, Oechsle, Promart y **Shopstar** para tecnología y electrohogar; Oechsle, Shopstar y Plaza Vea para **moda** (calzado y ropa de Nike, Adidas, Puma...). Google Shopping (Serper) se suma salvo en abarrotes.
+- **Tiendas oficiales de marca.** Nike Perú y Adidas Perú no exponen un catálogo consultable (Adidas bloquea consultas automáticas; Nike usa otra plataforma). Si la marca es Nike o Adidas se busca su página con Google (`site:`) y se muestra el **enlace, sin precio confirmado** (`lib/stores/officialStores.ts`).
+- **Reintentos por tienda.** Si la frase completa (`marca + nombre`) no devuelve nada, se prueba `marca + modelo` y `marca + tipo` antes de rendirse (`searchTerms` en `lib/stores/vtexSearch.ts`).
+- **Por qué no apareció.** Cada tienda sin resultado trae un `motivo` (`La tienda no tiene resultados`, `Hay 3 productos de esa marca, pero de otro modelo`, `...sin stock online`) y la respuesta trae una sola `sinResultados` que une todo y sugiere qué probar.
+- **Circuit breaker** (`lib/resilience/circuitBreaker.ts`): una tienda o Serper que falla 3 veces seguidas se salta 30 s en vez de hacer esperar a cada escaneo hasta su timeout.
+
+Para probar una tienda nueva sin IA: `npx tsx scripts/verify-stores.ts`. Una tienda VTEX se agrega con un archivo en `lib/stores/` y una entrada en `DIRECT_STORES` y `ROUTES`.
+
+## 6. Arquitectura orientada a eventos y notificaciones push
+
+El detalle y la justificación están en `docs/arquitectura-eventos/Plan_Arquitectura_Eventos.pdf`. Lo implementado:
+
+- **Bandeja transaccional (outbox)** en Postgres: el evento se guarda en la misma transacción que el cambio. Una entrega por consumidor (`event_deliveries`) con reintentos de espera creciente (30 s a 16 min, 6 intentos), cola de fallos, arrendamientos y orden por agregado.
+- **8 eventos** (`watch.*` y `alert.created`) y **4 consumidores**: `metrics`, `alert_evaluator` (alerta a **todos** los seguidores del producto), `watch_checker` (revisión programada) y `notification_dispatcher` (push).
+- **Operación** (todos con `CRON_SECRET`): `GET /internal/events/dispatch`, `GET /internal/events/stats`, `GET /internal/events/dead` (cola de fallos), `POST /internal/events/retry` (reponer muertos), `POST /internal/events/purge` (depurar eventos entregados de más de 30 días).
+- **Prueba de carga:** `npm run load:events -- 1000` publica 1.000 eventos contra Postgres local y mide cuánto tarda en entregarlos (medido: ~8 s; el objetivo era 5 min).
+- **Notificaciones push (FCM):** `POST /api/v1/devices` registra el token del celular; cuando se crea una alerta, `notification_dispatcher` avisa a todos los celulares activos de quien sigue el producto, sin repetir y reintentando solo a los que fallaron. Sin `FCM_SERVICE_ACCOUNT` el consumidor no se registra y todo sigue funcionando.
+
+### Activar Firebase paso a paso
+
+1. En [console.firebase.google.com](https://console.firebase.google.com) crea un proyecto → agrega una app **Android** con el paquete `pe.com.comparadorprecios` → descarga `google-services.json` y cópialo a `android/app/` (está en `.gitignore`; sin ese archivo la app compila igual, sin push).
+2. Firebase → Configuración del proyecto → **Cuentas de servicio** → *Generar nueva clave privada* → pega todo el JSON en la variable `FCM_SERVICE_ACCOUNT` de Vercel (Production). Requiere `EVENTS_DISPATCH=on` y `EVENTS_ALERTS=on` y un redeploy.
+3. Instala el APK nuevo: la app pide el permiso de notificaciones una vez, registra el celular y, cuando un precio baje de tu objetivo, llega el aviso.
+
 ## Dependencias principales
 
 **Backend:** TypeScript, Vercel Functions, [Vercel AI SDK](https://sdk.vercel.ai/) (`ai`, `@ai-sdk/google`) para la identificación con Gemini, `@clerk/backend` para verificar la sesión, Zod, Vitest para tests.

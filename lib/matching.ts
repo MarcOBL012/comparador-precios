@@ -103,6 +103,13 @@ const SYNONYM_GROUPS = [
   ['laptop', 'notebook', 'portatil'],
   ['televisor', 'tv', 'television'],
   ['parlante', 'altavoz', 'speaker'],
+  ['zapatilla', 'tenis', 'sneaker'],
+  ['polo', 'camiseta', 'playera', 'remera'],
+  ['casaca', 'chaqueta', 'campera'],
+  // «chimpunes» casi nunca aparece en el título: las tiendas dicen «Zapatillas de Fútbol» (una pelota de fútbol NO califica).
+  ['chimpun', 'botin', 'guayo', 'zapatilla futbol'],
+  ['refrigeradora', 'refrigerador', 'nevera'],
+  ['lavadora', 'lavarropa'],
   // Muchas bebidas venden su empaque en inglés ("Free Tea") aunque Gemini describa el tipo en
   // español ("té helado"): sin este grupo, "te" (de Gemini) nunca calza con "tea" (del empaque).
   ['te', 'tea'],
@@ -120,7 +127,9 @@ function isOfType(tipo: string, candidateTokens: Set<string>): boolean {
   const candidateStems = new Set([...candidateTokens].map(stem));
   const matches = (token: string): boolean => {
     const equivalents = SYNONYM_GROUPS.find((group) => group.has(token)) ?? new Set([token]);
-    return [...equivalents].some((word) => candidateStems.has(word));
+    // También el token sin recortar: "tenis" o "jeans" terminan en s pero no son plurales, y stem() los rompe ("teni").
+    const has = (word: string) => candidateStems.has(word) || candidateTokens.has(word);
+    return [...equivalents].some((equivalent) => equivalent.split(' ').every(has));
   };
   const palabras = [...wordStems(tipo)].filter((token) => !SOFT_TYPE_WORDS.has(token));
   if (palabras.length === 0) {
@@ -147,37 +156,52 @@ function categoryAgrees(identification: ProductQuery, candidate: MatchCandidate)
   return [...wanted].some((token) => inCategory.has(token));
 }
 
-function scoreCandidate(identification: ProductQuery, candidate: MatchCandidate): number {
-  const identificationTokens = tokensOf(
-    `${identification.marca} ${identification.nombre} ${identification.presentacion}`
-  );
-  const candidateTokens = tokensOf(`${candidate.brand} ${candidate.productName}`);
+/** Por qué una oferta se descartó, de la verificación más temprana a la más tardía. */
+export type RejectionReason = 'marca' | 'modelo' | 'tipo' | 'similitud';
 
+interface Evaluation {
+  score: number;
+  rejected?: RejectionReason;
+}
+
+interface Checks {
+  marca: boolean;
+  modelo: boolean;
+  tipo: boolean;
+}
+
+function identificationTokensOf(identification: ProductQuery): Set<string> {
+  return tokensOf(`${identification.marca} ${identification.nombre} ${identification.modelo ?? ''} ${identification.presentacion}`);
+}
+
+function checksOf(identification: ProductQuery, candidateTokens: Set<string>): Checks {
   const brandTokens = tokensOf(identification.marca);
-  const brandMatches = [...brandTokens].some((token) => candidateTokens.has(token));
-  if (brandTokens.size > 0 && !brandMatches) {
-    return 0;
-  }
+  return {
+    marca: brandTokens.size === 0 || [...brandTokens].some((token) => candidateTokens.has(token)),
+    modelo: !isOtherModel(identificationTokensOf(identification), candidateTokens),
+    // Mostrar la leche UHT cuando se buscaba leche evaporada, o la funda "Case Galaxy A15" cuando se
+    // buscaba el celular, engaña más que decir "no encontrado": el tipo se exige aunque el modelo coincida.
+    tipo: !identification.tipo || isOfType(identification.tipo, candidateTokens),
+  };
+}
 
-  if (isOtherModel(identificationTokens, candidateTokens)) {
-    return 0;
-  }
-  // Mostrar la leche UHT cuando se buscaba leche evaporada, o la funda "Case Galaxy A15" cuando se
-  // buscaba el celular, engaña más que decir "no encontrado": el tipo se exige aunque el modelo coincida.
-  if (identification.tipo && !isOfType(identification.tipo, candidateTokens)) {
-    return 0;
-  }
+function evaluate(identification: ProductQuery, candidate: MatchCandidate): Evaluation {
+  const candidateTokens = tokensOf(`${candidate.brand} ${candidate.productName}`);
+  const checks = checksOf(identification, candidateTokens);
+  if (!checks.marca) return { score: 0, rejected: 'marca' };
+  if (!checks.modelo) return { score: 0, rejected: 'modelo' };
+  if (!checks.tipo) return { score: 0, rejected: 'tipo' };
 
-  let score = jaccard(identificationTokens, candidateTokens);
+  let score = jaccard(identificationTokensOf(identification), candidateTokens);
 
   // El pack x6 comparte categoría con la lata suelta: el bono no debe compensar la penalización.
-  if (hasPackIndicator(candidateTokens) && !hasPackIndicator(identificationTokens)) {
+  if (hasPackIndicator(candidateTokens) && !hasPackIndicator(identificationTokensOf(identification))) {
     score -= PACK_PENALTY;
   } else if (categoryAgrees(identification, candidate)) {
     score += CATEGORY_BONUS;
   }
 
-  return Math.max(score, 0);
+  return { score: Math.max(score, 0), rejected: score < MATCH_THRESHOLD ? 'similitud' : undefined };
 }
 
 export function pickBestMatch<T extends MatchCandidate>(
@@ -187,11 +211,40 @@ export function pickBestMatch<T extends MatchCandidate>(
   let best: T | null = null;
   let bestScore = 0;
   for (const candidate of candidates) {
-    const score = scoreCandidate(identification, candidate);
+    const { score } = evaluate(identification, candidate);
     if (score > bestScore) {
       bestScore = score;
       best = candidate;
     }
   }
   return bestScore >= MATCH_THRESHOLD ? best : null;
+}
+
+/**
+ * Explica en una frase por qué ninguna de las ofertas de una tienda sirvió, para no responder solo
+ * «No disponible». Elige la causa más útil para la persona: primero «es lo que buscas pero otro modelo»
+ * (misma marca y mismo tipo), luego «se parece poco», luego «misma marca pero otro producto», y al final
+ * «otra marca». Devuelve null si no hay ofertas que explicar (la tienda no tiene resultados).
+ */
+export function explainNoMatch(identification: ProductQuery, candidates: readonly MatchCandidate[]): string | null {
+  if (candidates.length === 0) {
+    return null;
+  }
+  const all = candidates.map((candidate) => checksOf(identification, tokensOf(`${candidate.brand} ${candidate.productName}`)));
+  const hay = (n: number) => (n === 1 ? 'Hay 1 producto' : `Hay ${n} productos`);
+  const count = (predicate: (c: Checks) => boolean) => all.filter(predicate).length;
+
+  const otherModel = count((c) => c.marca && c.tipo && !c.modelo);
+  if (otherModel > 0) {
+    return `${hay(otherModel)} de esa marca, pero de otro modelo${identification.modelo ? ` (buscábamos ${identification.modelo})` : ''}.`;
+  }
+  const alike = count((c) => c.marca && c.tipo && c.modelo);
+  if (alike > 0) {
+    return `${hay(alike)} de esa marca, pero ninguno se parece lo bastante a lo que escaneaste.`;
+  }
+  const sameBrand = count((c) => c.marca);
+  if (sameBrand > 0) {
+    return `${hay(sameBrand)} de esa marca, pero ninguno es ${identification.tipo ? `«${identification.tipo}»` : 'el mismo tipo de producto'}.`;
+  }
+  return `${hay(all.length)} parecidos, pero ninguno es de la marca ${identification.marca || 'buscada'}.`;
 }

@@ -26,7 +26,7 @@ const VALID_IDENTIFICATION = {
 
 const LOW_CONFIDENCE_IDENTIFICATION = {
   ...VALID_IDENTIFICATION,
-  confianza: 0.3,
+  confianza: 0.2,
 };
 
 const SEARCH_RESULT = {
@@ -79,7 +79,13 @@ describe('handleScan', () => {
 
     const result = await handleScan({ image: IMAGE });
 
-    expect(result).toEqual({ identification: LOW_CONFIDENCE_IDENTIFICATION, tiendas: [], busquedaWeb: 'no_aplica' });
+    expect(result).toEqual({
+      identification: LOW_CONFIDENCE_IDENTIFICATION,
+      tiendas: [],
+      busquedaWeb: 'no_aplica',
+      lowConfidence: true,
+      sinResultados: expect.stringContaining('20 % de confianza'),
+    });
     expect(searchStoresMock).not.toHaveBeenCalled();
   });
 
@@ -96,7 +102,7 @@ describe('handleScan', () => {
 
     const result = await handleScan({ image: IMAGE });
 
-    expect(result).toEqual({ identification: VALID_IDENTIFICATION, ...SEARCH_RESULT });
+    expect(result).toEqual({ identification: VALID_IDENTIFICATION, lowConfidence: false, ...SEARCH_RESULT });
     expect(searchStoresMock).toHaveBeenCalledWith(VALID_IDENTIFICATION, { ahorroBateria: false }, { categoriaElegida: null });
   });
 

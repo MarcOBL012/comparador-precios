@@ -8,7 +8,8 @@
     "build": "tsc --noEmit",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:up": "docker compose up -d --wait db",
-    "dev:api": "tsx scripts/dev-server.ts"
+    "dev:api": "tsx scripts/dev-server.ts",
+    "load:events": "tsx scripts/load-events.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.64",

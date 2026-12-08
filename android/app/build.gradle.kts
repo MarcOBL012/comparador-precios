@@ -16,6 +16,11 @@ val clerkPublishableKey: String =
         ?: System.getenv("CLERK_PUBLISHABLE_KEY")
         ?: "pk_test_replace_me"
 
+// Firebase (notificaciones push) es OPCIONAL: el plugin de Google Services solo se aplica si existe
+// app/google-services.json (se descarga de la consola de Firebase y NO se versiona). Sin ese archivo la app
+// compila y funciona igual, solo que sin avisos push.
+val hasGoogleServices = file("google-services.json").exists()
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -114,6 +119,9 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.4")
     kapt("androidx.room:room-compiler:2.8.4")
 
+    // Notificaciones push (FCM). Sin google-services.json la librería queda inerte (ver PushRegistrar.isAvailable).
+    implementation("com.google.firebase:firebase-messaging:24.1.0")
+
     // Mapa con ruta a la tienda — OpenStreetMap, sin API key ni facturación.
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 
@@ -137,4 +145,8 @@ dependencies {
     testImplementation("androidx.room:room-testing:2.8.4")
     testImplementation("androidx.test:core:1.5.0")
     testImplementation("org.robolectric:robolectric:4.13")
+}
+
+if (hasGoogleServices) {
+    apply(plugin = "com.google.gms.google-services")
 }

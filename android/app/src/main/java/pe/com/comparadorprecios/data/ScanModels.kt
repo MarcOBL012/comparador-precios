@@ -28,6 +28,17 @@ data class Identification(
     val confianza: Double,
     // Escaneos guardados antes de que el backend devolviera el tipo no lo traen.
     val tipo: String = "",
+    /** Código o nombre de modelo tal como está impreso; "" si no tiene o es un escaneo antiguo. */
+    val modelo: String = "",
+    /** Ficha del producto según su categoría (RAM, talla, sabor...); solo viene en escaneos nuevos. */
+    val especificaciones: List<Spec> = emptyList(),
+)
+
+/** Una característica del producto, ej. atributo "RAM" y valor "8 GB". */
+@Serializable
+data class Spec(
+    val atributo: String,
+    val valor: String,
 )
 
 /**
@@ -48,6 +59,8 @@ data class StoreResult(
      * null = consultado directo a la tienda.
      */
     val fuente: String? = null,
+    /** Solo con "no_encontrado": por qué ningún producto de la tienda sirvió. */
+    val motivo: String? = null,
 ) {
     val isFound: Boolean get() = estado == "encontrado"
     val isFromWeb: Boolean get() = fuente == "web"
@@ -57,9 +70,13 @@ data class StoreResult(
 @Serializable
 data class ScanResponse(
     val identification: Identification,
-    // Confianza < 0.5 → el backend devuelve [] (no se buscaron tiendas).
+    // Confianza baja → el backend devuelve [] (no se buscaron tiendas) y `lowConfidence = true`.
     val tiendas: List<StoreResult> = emptyList(),
     val busquedaWeb: String = WEB_SEARCH_NOT_APPLICABLE,
+    /** El backend decide si la confianza fue baja; null = backend antiguo, se usa el umbral local. */
+    val lowConfidence: Boolean? = null,
+    /** Explicación unificada de por qué no hubo precios (o por qué no se buscó) y qué probar. */
+    val sinResultados: String? = null,
     /** Cupo diario de IA que queda tras este escaneo; el backend lo agrega a /api/scan. */
     val cuota: UsageSnapshot? = null,
     /** Solo en /api/barcode: "tienda" u "openfoodfacts". */
@@ -83,6 +100,7 @@ data class PricesRequest(
 data class PricesResponse(
     val tiendas: List<StoreResult> = emptyList(),
     val busquedaWeb: String = WEB_SEARCH_NOT_APPLICABLE,
+    val sinResultados: String? = null,
 )
 
 @Serializable
@@ -123,7 +141,10 @@ const val METRIC_INSIGHTS = "insights_ia"
 const val WEB_SEARCH_NOT_APPLICABLE = "no_aplica"
 const val WEB_SEARCH_SKIPPED_FOR_BATTERY = "omitida_por_bateria"
 
-/** Umbral del backend (CONFIDENCE_THRESHOLD = 0.5 en lib/scanHandler.ts). */
+/**
+ * Solo de respaldo para un backend que aún no manda `lowConfidence`: el backend es quien decide
+ * (CONFIDENCE_THRESHOLD = 0.5 en lib/scanHandler.ts).
+ */
 const val LOW_CONFIDENCE_THRESHOLD = 0.5
 
 fun Identification.isLowConfidence(): Boolean = confianza < LOW_CONFIDENCE_THRESHOLD

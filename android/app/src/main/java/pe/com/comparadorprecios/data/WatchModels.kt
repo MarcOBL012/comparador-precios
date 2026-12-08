@@ -4,6 +4,19 @@ import kotlinx.serialization.Serializable
 
 /** Contrato de la API REST propia de seguimientos (ver docs/api/openapi.yaml en el backend). */
 
+@Serializable
+data class RegisterDeviceRequest(
+    val token: String,
+    val plataforma: String = "android",
+)
+
+@Serializable
+data class DeviceView(
+    val id: String,
+    val plataforma: String = "android",
+    val registradoEn: String = "",
+)
+
 object WatchStatus {
     const val ACTIVA = "activa"
     const val PAUSADA = "pausada"

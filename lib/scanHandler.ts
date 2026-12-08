@@ -7,17 +7,25 @@ import type { QuotaGate } from './usage/types.js';
 
 const DATA_URI_PATTERN = /^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
 const MAX_IMAGE_BASE64_LENGTH = 4_000_000; // ~3MB decoded; stays under Vercel's 4.5MB request body limit
-const CONFIDENCE_THRESHOLD = 0.5;
+// Por debajo no se gasta ninguna consulta a tiendas: la foto casi seguro no se leyó y los precios serían de
+// otro producto. Se probó 0.3 y quedó demasiado permisivo; el prompt pide confianza 0.5-0.7 para productos
+// sin empaque (calzado, ropa, equipos), así que esos igual pasan.
+export const CONFIDENCE_THRESHOLD = 0.5;
 
 export interface ScanResponseBody {
   identification: ProductIdentification;
   tiendas: StoreResult[];
   busquedaWeb: WebSearchStatus;
+  /** true = no se consultó ninguna tienda por la confianza; la app lo lee en vez de repetir el umbral. */
+  lowConfidence: boolean;
+  /** Por qué no hubo precios (confianza baja o ninguna tienda lo tenía) y qué probar. */
+  sinResultados?: string;
 }
 
 export interface PricesResponseBody {
   tiendas: StoreResult[];
   busquedaWeb: WebSearchStatus;
+  sinResultados?: string;
 }
 
 function requireObject(body: unknown): Record<string, unknown> {
@@ -56,11 +64,17 @@ export async function handleScan(body: unknown, options: ScanOptions = {}): Prom
   }
 
   if (identification.confianza < CONFIDENCE_THRESHOLD) {
-    return { identification, tiendas: [], busquedaWeb: 'no_aplica' };
+    return {
+      identification,
+      tiendas: [],
+      busquedaWeb: 'no_aplica',
+      lowConfidence: true,
+      sinResultados: `No se consultaron tiendas: la foto se leyó con ${Math.round(identification.confianza * 100)} % de confianza (mínimo ${Math.round(CONFIDENCE_THRESHOLD * 100)} %). Toma otra foto con buena luz, de frente y sin reflejos, o escanea el código de barras.`,
+    };
   }
 
   const result = await searchStores(identification, parseDeviceContext(contexto), { categoriaElegida });
-  return { identification, ...result };
+  return { identification, lowConfidence: false, ...result };
 }
 
 /** Vuelve a consultar precios de un producto ya identificado (lista de compras, historial). */

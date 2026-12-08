@@ -66,6 +66,11 @@ Sin internet la cámara **no se bloquea**: la foto se guarda y se procesa sola a
 | Reglas de red/batería | `ContextPolicy` en `android/.../context/DeviceContext.kt` |
 | Límite diario de IA / planes | `lib/usage/plans.ts` (límites, `QUOTA_*` en Vercel), `lib/usage/service.ts`; migración 007; en la app `ui/QuotaScreens.kt` (el Premium es solo pantalla, no hay cobro) |
 | Código de barras | `lib/barcode/` + `api/barcode.ts` (backend, busca el EAN exacto en las tiendas, sin IA); `capture/BarcodeAnalyzer.kt` y `BarcodeStabilizer.kt` (app, ML Kit) |
+| Especificaciones por categoría (qué saca la IA de cada foto) | `SPEC_GUIDE` y el prompt en [lib/identifyProduct.ts](lib/identifyProduct.ts) |
+| Por qué una tienda no devolvió nada (`motivo`, `sinResultados`) | `explainNoMatch` en [lib/matching.ts](lib/matching.ts), `explainEmpty` en [lib/searchStores.ts](lib/searchStores.ts) |
+| Tiendas oficiales de marca (Nike, Adidas) | [lib/stores/officialStores.ts](lib/stores/officialStores.ts) |
+| Notificaciones push (FCM) | `lib/push/` (sender y dispositivos), `lib/events/consumers/notificationDispatcher.ts`; en la app `android/.../push/`; guía en README §6 |
+| Cola de eventos: muertos, reponer, depurar | `GET /internal/events/dead`, `POST /internal/events/retry`, `POST /internal/events/purge` ([lib/events/controller.ts](lib/events/controller.ts)) |
 | Cola sin conexión | `android/.../pending/` (repo, procesador) + `ui/PendingScansViewModel.kt` |
 | Colores de la app | `android/.../ui/Theme.kt` (verde = ahorro, naranja = acción, rojo = subió) |
 | Probar búsqueda real sin IA | `npx tsx scripts/verify-stores.ts` (con `SERPER_API_KEY` en el entorno para Google Shopping) |
