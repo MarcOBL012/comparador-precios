@@ -157,7 +157,7 @@ function categoryAgrees(identification: ProductQuery, candidate: MatchCandidate)
 }
 
 /** Por qué una oferta se descartó, de la verificación más temprana a la más tardía. */
-export type RejectionReason = 'marca' | 'modelo' | 'tipo' | 'similitud';
+export type RejectionReason = 'marca' | 'modelo' | 'tipo' | 'presentacion' | 'similitud';
 
 interface Evaluation {
   score: number;
@@ -168,13 +168,58 @@ interface Checks {
   marca: boolean;
   modelo: boolean;
   tipo: boolean;
+  /** Mismo contenido neto (peso o volumen); true si no se puede comparar. */
+  presentacion: boolean;
+}
+
+// Contenido neto en una unidad común: peso en gramos o volumen en mililitros. «2.25L», «900 ml», «1,5 Lt», «5Kg».
+// El número no puede ir pegado a letras o dígitos ("BLST3AR2G053" no tiene 2 g), salvo la x de "x150ml".
+const SIZE_PATTERN = /(?<![a-wyz0-9.,])(\d+(?:[.,]\d+)?)\s*(kg|kilos?|kgs|gr|grs|gramos?|g|lts?|litros?|l|ml|cc)(?![a-z])/gi;
+
+interface Size {
+  kind: 'peso' | 'volumen';
+  amount: number;
+}
+
+function sizesOf(text: string): Size[] {
+  const sizes: Size[] = [];
+  for (const match of text.matchAll(SIZE_PATTERN)) {
+    const value = Number(match[1].replace(',', '.'));
+    const unit = match[2].toLowerCase();
+    if (!Number.isFinite(value) || value <= 0) continue;
+    if (/^(kg|kilo|kgs)/.test(unit)) sizes.push({ kind: 'peso', amount: value * 1000 });
+    else if (/^(g|gr|grs|gramo)/.test(unit)) sizes.push({ kind: 'peso', amount: value });
+    else if (/^(l|lt|lts|litro)/.test(unit)) sizes.push({ kind: 'volumen', amount: value * 1000 });
+    else sizes.push({ kind: 'volumen', amount: value }); // ml y cc
+  }
+  return sizes;
+}
+
+/** Diferencia tolerada entre contenidos: «390 g» y «400 g» son la misma lata; «900 ml» y «1 L» no. */
+const SIZE_TOLERANCE = 0.06;
+
+/**
+ * ¿El título de la tienda tiene el mismo contenido neto que lo escaneado? Si alguno de los dos no dice
+ * su contenido (un celular, una licuadora, un producto sin presentación visible) no hay nada que comparar
+ * y se acepta: esta regla solo descarta cuando AMBOS lo dicen y no coinciden.
+ */
+function sameSize(wanted: string, candidateTitle: string): boolean {
+  const wantedSizes = sizesOf(wanted);
+  if (wantedSizes.length === 0) return true;
+  const candidateSizes = sizesOf(candidateTitle);
+  if (candidateSizes.length === 0) return true;
+  // Pedir litros y que el título hable de gramos ("aceite vegetal 1 L" contra "atún en aceite vegetal 140 g")
+  // es otro producto: sin ningún contenido del mismo tipo y tamaño parecido, se descarta.
+  return candidateSizes.some((c) =>
+    wantedSizes.some((w) => w.kind === c.kind && Math.abs(c.amount - w.amount) / w.amount <= SIZE_TOLERANCE)
+  );
 }
 
 function identificationTokensOf(identification: ProductQuery): Set<string> {
   return tokensOf(`${identification.marca} ${identification.nombre} ${identification.modelo ?? ''} ${identification.presentacion}`);
 }
 
-function checksOf(identification: ProductQuery, candidateTokens: Set<string>): Checks {
+function checksOf(identification: ProductQuery, candidateTokens: Set<string>, candidateTitle: string): Checks {
   const brandTokens = tokensOf(identification.marca);
   return {
     marca: brandTokens.size === 0 || [...brandTokens].some((token) => candidateTokens.has(token)),
@@ -182,15 +227,18 @@ function checksOf(identification: ProductQuery, candidateTokens: Set<string>): C
     // Mostrar la leche UHT cuando se buscaba leche evaporada, o la funda "Case Galaxy A15" cuando se
     // buscaba el celular, engaña más que decir "no encontrado": el tipo se exige aunque el modelo coincida.
     tipo: !identification.tipo || isOfType(identification.tipo, candidateTokens),
+    presentacion: sameSize(identification.presentacion, candidateTitle),
   };
 }
 
 function evaluate(identification: ProductQuery, candidate: MatchCandidate): Evaluation {
   const candidateTokens = tokensOf(`${candidate.brand} ${candidate.productName}`);
-  const checks = checksOf(identification, candidateTokens);
+  const checks = checksOf(identification, candidateTokens, `${candidate.brand} ${candidate.productName}`);
   if (!checks.marca) return { score: 0, rejected: 'marca' };
   if (!checks.modelo) return { score: 0, rejected: 'modelo' };
   if (!checks.tipo) return { score: 0, rejected: 'tipo' };
+  // Comparar la Coca-Cola de 2.25 L con la de 600 ml engaña igual que mostrar otra marca: el contenido se exige.
+  if (!checks.presentacion) return { score: 0, rejected: 'presentacion' };
 
   let score = jaccard(identificationTokensOf(identification), candidateTokens);
 
@@ -230,13 +278,20 @@ export function explainNoMatch(identification: ProductQuery, candidates: readonl
   if (candidates.length === 0) {
     return null;
   }
-  const all = candidates.map((candidate) => checksOf(identification, tokensOf(`${candidate.brand} ${candidate.productName}`)));
+  const all = candidates.map((candidate) => {
+    const title = `${candidate.brand} ${candidate.productName}`;
+    return checksOf(identification, tokensOf(title), title);
+  });
   const hay = (n: number) => (n === 1 ? 'Hay 1 producto' : `Hay ${n} productos`);
   const count = (predicate: (c: Checks) => boolean) => all.filter(predicate).length;
 
   const otherModel = count((c) => c.marca && c.tipo && !c.modelo);
   if (otherModel > 0) {
     return `${hay(otherModel)} de esa marca, pero de otro modelo${identification.modelo ? ` (buscábamos ${identification.modelo})` : ''}.`;
+  }
+  const otherSize = count((c) => c.marca && c.tipo && c.modelo && !c.presentacion);
+  if (otherSize > 0) {
+    return `${hay(otherSize)} de esa marca, pero de otro tamaño${identification.presentacion ? ` (buscábamos ${identification.presentacion})` : ''}.`;
   }
   const alike = count((c) => c.marca && c.tipo && c.modelo);
   if (alike > 0) {
