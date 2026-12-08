@@ -18,6 +18,11 @@ export function getSql(): Sql {
     }
     cached = postgres(url, {
       max: 1,
+      // Una consulta a la vez por conexión. Con `max: 1` postgres.js "encadena" (pipelining) las consultas
+      // simultáneas en la misma conexión; el despachador de eventos lanza varias a la vez, y detrás del pooler
+      // de Supabase en modo transacción eso dejó la conexión colgada a media consulta (verificado en producción
+      // el 2026-12-08: entregas en «processing» y toda la API sin responder hasta matar la sesión).
+      max_pipeline: 1,
       idle_timeout: 20,
       connect_timeout: 10,
       prepare: false,
