@@ -32,6 +32,20 @@ export function getSql(): Sql {
   return cached;
 }
 
+/**
+ * Cierra la conexión y olvida el cliente: la siguiente llamada a `getSql()` abre una nueva. Las funciones
+ * del cron la usan al terminar: Vercel congela la función entre llamadas y la conexión que quedó abierta
+ * puede estar muerta del lado del pooler cuando se reanuda, con lo que la primera consulta se cuelga
+ * hasta que la función muere (visto en producción con el despachador cada minuto, 2026-12-08).
+ */
+export async function closeSql(): Promise<void> {
+  const client = cached;
+  cached = undefined;
+  if (client) {
+    await client.end({ timeout: 2 }).catch(() => {});
+  }
+}
+
 export function createSql(url: string): Sql {
   return postgres(url, { max: 1, prepare: false, ssl: false, onnotice: () => {} });
 }
