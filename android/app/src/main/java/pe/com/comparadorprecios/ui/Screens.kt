@@ -212,6 +212,8 @@ fun ResultScreen(
     onNewScan: () -> Unit,
     newScanLabel: String = "Escanear otro producto",
     webSearchSkipped: Boolean = false,
+    /** Explicación del backend de por qué ninguna tienda lo tenía (ver lib/searchStores.ts explainEmpty). */
+    sinResultados: String? = null,
     onAddToList: (() -> Unit)? = null,
     /** Al lado del nombre del producto (ej. el anillo de puntaje). */
     headerTrailing: @Composable () -> Unit = {},
@@ -242,7 +244,7 @@ fun ResultScreen(
             if (summary != null) {
                 item(key = "best-price") { BestPriceHero(summary) }
             } else {
-                item(key = "no-offers") { NoOffersCard(hasStores = tiendas.isNotEmpty()) }
+                item(key = "no-offers") { NoOffersCard(hasStores = tiendas.isNotEmpty(), explanation = sinResultados) }
             }
             afterPriceContent()
             itemsIndexed(tiendas, key = { index, tienda -> "$index-${tienda.tienda}" }) { _, tienda ->
@@ -425,6 +427,40 @@ private fun ProductHeader(identification: Identification) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        SpecsList(identification)
+    }
+}
+
+/** Ficha del producto según su categoría (modelo, RAM, talla, sabor...), tal como la leyó la IA. */
+@Composable
+private fun SpecsList(identification: Identification) {
+    val specs = identification.especificaciones
+    if (specs.isEmpty() && identification.modelo.isBlank()) return
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Ficha del producto", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            if (identification.modelo.isNotBlank()) {
+                SpecRow("Modelo", identification.modelo)
+            }
+            specs.forEach { SpecRow(it.atributo, it.valor) }
+        }
+    }
+}
+
+@Composable
+private fun SpecRow(label: String, value: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.4f),
+        )
+        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(0.6f))
     }
 }
 
@@ -479,7 +515,7 @@ private fun BestPriceHero(summary: PriceSummary) {
 }
 
 @Composable
-private fun NoOffersCard(hasStores: Boolean) {
+private fun NoOffersCard(hasStores: Boolean, explanation: String? = null) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.SearchOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -491,7 +527,7 @@ private fun NoOffersCard(hasStores: Boolean) {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    "Prueba con otra foto donde se lea bien la marca, o elige la categoría antes de escanear.",
+                    explanation ?: "Prueba con otra foto donde se lea bien la marca, o elige la categoría antes de escanear.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -541,7 +577,16 @@ private fun StoreRow(result: StoreResult, summary: PriceSummary?, onOpenUrl: (St
                             )
                         }
                     }
-                    "no_encontrado" -> Text("No disponible", style = MaterialTheme.typography.bodySmall)
+                    "no_encontrado" -> {
+                        Text("No disponible", style = MaterialTheme.typography.bodySmall)
+                        result.motivo?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     else -> Text(
                         result.mensaje ?: "No se pudo consultar esta tienda.",
                         style = MaterialTheme.typography.bodySmall,
@@ -649,6 +694,7 @@ fun ContextNotices(notices: List<String>, modifier: Modifier = Modifier, urgent:
 @Composable
 fun LowConfidenceScreen(
     identification: Identification,
+    mensaje: String?,
     manualName: String,
     onManualNameChange: (String) -> Unit,
     onRetake: () -> Unit,
@@ -657,7 +703,9 @@ fun LowConfidenceScreen(
     Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
         Text("No pudimos identificarlo bien", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
-        Text("La foto salió borrosa o el empaque no se ve claro (confianza ${(identification.confianza * 100).toInt()}%). Toma otra foto o busca por nombre:")
+        Text(
+            mensaje ?: "La foto salió borrosa o el empaque no se ve claro (confianza ${(identification.confianza * 100).toInt()}%). Toma otra foto o busca por nombre:",
+        )
         Spacer(Modifier.height(16.dp))
         Button(onClick = onRetake, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))

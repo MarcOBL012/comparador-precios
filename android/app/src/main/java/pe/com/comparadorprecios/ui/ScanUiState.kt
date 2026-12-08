@@ -14,8 +14,8 @@ sealed interface ScanUiState {
         val message: String = "Tu sesión expiró. Inicia sesión de nuevo.",
     ) : ScanUiState
 
-    /** confianza < 0.5 → el backend devolvió tiendas: []. Reintentar o ingreso manual. */
-    data class LowConfidence(val identification: Identification) : ScanUiState
+    /** Confianza baja → el backend devolvió tiendas: []. Reintentar o ingreso manual. */
+    data class LowConfidence(val identification: Identification, val mensaje: String? = null) : ScanUiState
 
     /** Comparación lista. `tiendas` ya viene ordenada para mostrar (ver PriceSorting). */
     data class Success(
@@ -23,6 +23,8 @@ sealed interface ScanUiState {
         val tiendas: List<StoreResult>,
         /** El backend omitió la búsqueda web porque el celular avisó batería baja. */
         val webSearchSkipped: Boolean = false,
+        /** Por qué ninguna tienda lo tenía, ya redactado por el backend; null si alguna sí. */
+        val sinResultados: String? = null,
     ) : ScanUiState
 
     data class Error(val message: String) : ScanUiState

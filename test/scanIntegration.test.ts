@@ -113,6 +113,7 @@ describe('POST /api/scan (integración completa: scanHandler, identifyProduct y 
       identification,
       tiendas: [found('Plaza Vea'), found('Wong'), found('Metro')],
       busquedaWeb: 'no_aplica',
+      lowConfidence: false,
     });
   });
 });

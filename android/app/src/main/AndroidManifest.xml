@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Android 13+: avisos de bajada de precio. Se pide al iniciar sesión, una sola vez. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Solo para "tienda más cercana"; se pide en el momento de usarlo, nunca en segundo plano. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -17,6 +19,21 @@
         android:label="Comparador de precios"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- Notificaciones push (Firebase): solo funcionan si se agrega app/google-services.json; sin él la app corre igual. -->
+        <service
+            android:name=".push.FcmService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="alertas_precio" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_price" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true">

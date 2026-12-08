@@ -81,6 +81,37 @@ class ScanViewModelTest {
     }
 
     @Test
+    fun `el backend manda sobre el umbral local - lowConfidence true aunque la confianza parezca alta`() = runTest(dispatcher) {
+        whenever(repository.scan(eq("uri"), anyOrNull(), anyOrNull())).thenReturn(
+            ScanResponse(identification.copy(confianza = 0.9), emptyList(), lowConfidence = true, sinResultados = "Toma otra foto.")
+        )
+        val vm = ScanViewModel(repository)
+        vm.scan("uri")
+        dispatcher.scheduler.advanceUntilIdle()
+        val state = vm.state.value
+        assertTrue(state is ScanUiState.LowConfidence)
+        assertEquals("Toma otra foto.", (state as ScanUiState.LowConfidence).mensaje)
+    }
+
+    @Test
+    fun `una confianza media de 55 por ciento que el backend acepta se muestra como resultado con su explicacion`() = runTest(dispatcher) {
+        whenever(repository.scan(eq("uri"), anyOrNull(), anyOrNull())).thenReturn(
+            ScanResponse(
+                identification.copy(confianza = 0.55),
+                listOf(StoreResult("Oechsle", "no_encontrado", motivo = "Hay 2 productos, pero ninguno es de la marca.")),
+                lowConfidence = false,
+                sinResultados = "Consultamos Oechsle y ninguna tiene este producto.",
+            )
+        )
+        val vm = ScanViewModel(repository)
+        vm.scan("uri")
+        dispatcher.scheduler.advanceUntilIdle()
+        val state = vm.state.value
+        assertTrue(state is ScanUiState.Success)
+        assertEquals("Consultamos Oechsle y ninguna tiene este producto.", (state as ScanUiState.Success).sinResultados)
+    }
+
+    @Test
     fun `error 400 produce mensaje de validacion`() = runTest(dispatcher) {
         whenever(repository.scan(eq("uri"), anyOrNull(), anyOrNull())).thenThrow(ScanError.Validation("La imagen no es válida."))
         val vm = ScanViewModel(repository)

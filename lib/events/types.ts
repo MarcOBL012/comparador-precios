@@ -82,5 +82,21 @@ export interface EventQueue {
   kill(eventId: number, consumer: string, error: string): Promise<void>;
   /** Devuelve a «pendiente» las entregas muertas (de un evento y/o consumidor); cuenta cuántas repuso. */
   requeue(filter: { eventId?: number; consumer?: string }): Promise<number>;
+  /** Las entregas muertas más recientes primero, para revisarlas antes de reponerlas. */
+  listDead(limit: number): Promise<DeadDelivery[]>;
+  /**
+   * Borra los eventos que ya se entregaron del todo y tienen más de `olderThanDays` días (con sus
+   * entregas). Los que tienen alguna entrega muerta o pendiente nunca se tocan. Devuelve cuántos borró.
+   */
+  purge(olderThanDays: number): Promise<number>;
   stats(): Promise<EventStats>;
+}
+
+export interface DeadDelivery {
+  eventId: number;
+  eventType: string;
+  consumer: string;
+  attempts: number;
+  lastError: string | null;
+  occurredAt: Date;
 }

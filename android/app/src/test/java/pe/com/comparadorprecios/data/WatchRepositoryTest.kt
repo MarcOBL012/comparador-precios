@@ -38,6 +38,8 @@ private class ScriptedApi(var failure: Throwable? = null) : WatchApi {
     override suspend fun alerts(unread: Boolean, limit: Int, offset: Int) = respond(AlertPage())
     override suspend fun markAlert(id: Long, body: MarkAlertRequest) =
         respond(AlertView(id, AlertType("objetivo_alcanzado", "Objetivo alcanzado"), "m", "w1", "p", "t", 2.0, "2026-11-03", body.leida))
+    override suspend fun registerDevice(body: RegisterDeviceRequest) = respond(DeviceView("d1"))
+    override suspend fun unregisterDevice(id: String) = respond(Unit)
 }
 
 private fun http(code: Int, body: String = "{}", retryAfter: String? = null): HttpException {

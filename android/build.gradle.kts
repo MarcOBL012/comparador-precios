@@ -9,4 +9,6 @@ plugins {
     // falla con "unexpected jvm signature V" (mismatch de metadata KSP/Kotlin real,
     // verificado compilando). kapt no tiene ese acoplamiento de versión tan estricto.
     id("org.jetbrains.kotlin.kapt") version "2.4.0" apply false
+    // Notificaciones push: solo se APLICA en la app si existe app/google-services.json (ver app/build.gradle.kts).
+    id("com.google.gms.google-services") version "4.4.3" apply false
 }

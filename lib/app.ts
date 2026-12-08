@@ -5,6 +5,8 @@ import { EventController } from './events/controller.js';
 import type { EventDispatcher } from './events/dispatcher.js';
 import { Router } from './http/router.js';
 import { PriceController } from './prices/controller.js';
+import { DeviceController, DeviceRepository } from './push/devices.js';
+import { createFcmSenderFromEnv } from './push/fcm.js';
 import { StoreSearchPriceProvider } from './prices/provider.js';
 import { UsageController } from './usage/controller.js';
 import { getUsage } from './usage/runtime.js';
@@ -18,12 +20,14 @@ export interface AppControllers {
   events?: EventController;
   /** Cupo diario de IA de la persona (GET /usage). */
   usage?: UsageController;
+  /** Registro de celulares para notificaciones push (POST /devices, DELETE /devices/:id). */
+  devices?: DeviceController;
 }
 
 /** Tabla de rutas de la API v1. Cada fila: método, ruta, quién puede llamarla y qué controlador la atiende. */
 export function buildRouter(controllers: AppControllers, auth = authenticate): Router {
   const router = new Router({ authenticate: auth });
-  const { watches, prices, events, usage } = controllers;
+  const { watches, prices, events, usage, devices } = controllers;
   router
     .add('POST', '/watches', 'user', watches.create)
     .add('GET', '/watches', 'user', watches.list)
@@ -43,11 +47,17 @@ export function buildRouter(controllers: AppControllers, auth = authenticate): R
   if (usage) {
     router.add('GET', '/usage', 'user', usage.status);
   }
+  if (devices) {
+    router.add('POST', '/devices', 'user', devices.register).add('DELETE', '/devices/:id', 'user', devices.remove);
+  }
   if (events) {
     router
       .add('GET', '/internal/events/dispatch', 'cron', events.dispatch)
       .add('POST', '/internal/events/dispatch', 'cron', events.dispatch)
-      .add('GET', '/internal/events/stats', 'cron', events.stats);
+      .add('GET', '/internal/events/stats', 'cron', events.stats)
+      .add('GET', '/internal/events/dead', 'cron', events.dead)
+      .add('POST', '/internal/events/retry', 'cron', events.retry)
+      .add('POST', '/internal/events/purge', 'cron', events.purge);
   }
   return router;
 }
@@ -62,7 +72,13 @@ let cached: App | undefined;
 /** Un cliente por instancia de la función serverless: la composición del dominio vive en `compose.ts`. */
 function getApp(): App {
   if (!cached) {
-    const domain = buildDomain({ sql: getSql(), provider: new StoreSearchPriceProvider(), events: isEventAlertsEnabled() });
+    const sql = getSql();
+    const domain = buildDomain({
+      sql,
+      provider: new StoreSearchPriceProvider(),
+      events: isEventAlertsEnabled(),
+      pushSender: createFcmSenderFromEnv(),
+    });
     cached = {
       dispatcher: domain.dispatcher,
       router: buildRouter({
@@ -70,6 +86,7 @@ function getApp(): App {
         prices: new PriceController(domain.priceService),
         events: new EventController(domain.dispatcher, domain.queue),
         usage: new UsageController(getUsage()),
+        devices: new DeviceController(new DeviceRepository(sql)),
       }),
     };
   }

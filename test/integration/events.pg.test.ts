@@ -210,4 +210,31 @@ describe.skipIf(!URL)('bus de eventos contra Postgres real', () => {
     expect(stats.porConsumidor[CONSUMER].pending).toBeGreaterThanOrEqual(1);
     expect(stats.lagSegundos).toBeGreaterThanOrEqual(299);
   });
+
+  it('listDead muestra la entrega muerta con su error y el tipo de evento', async () => {
+    spy.failWith = new PermanentError('no se puede');
+    const id = (await publish(1))!;
+    await dispatcher.run();
+
+    const dead = (await queue.listDead(50)).find((d) => d.eventId === id);
+
+    expect(dead).toMatchObject({ eventType: 'watch.checked', consumer: CONSUMER, lastError: 'PermanentError: no se puede' });
+  });
+
+  it('purge borra lo entregado del todo y viejo, y conserva lo muerto y lo reciente', async () => {
+    const done = (await publish(1))!; // viejo y entregado → se borra (con sus entregas, en cascada)
+    const dead = (await publish(2))!; // viejo pero con una entrega muerta → se conserva
+    const fresh = (await publish(3))!; // reciente y entregado → se conserva
+    await dispatcher.run();
+    await sql`update public.event_deliveries set status = 'dead' where event_id = ${dead} and consumer = ${CONSUMER}`;
+    await sql`update public.domain_events set processed_at = null where id = ${dead}`;
+    await sql`update public.domain_events set processed_at = now() - interval '60 days' where id = ${done}`;
+
+    const deleted = await queue.purge(30);
+
+    const left = await sql<{ id: string }[]>`select id::text as id from public.domain_events where id in ${sql([done, dead, fresh])}`;
+    expect(deleted).toBeGreaterThanOrEqual(1);
+    expect(left.map((r) => Number(r.id)).sort()).toEqual([dead, fresh].sort());
+    expect(await delivery(done)).toBeUndefined(); // la entrega se fue con su evento
+  });
 });

@@ -32,7 +32,8 @@ describe('buscarPlazaVea', () => {
 
     expect(searchVtexStoreMock).toHaveBeenCalledWith(
       { baseUrl: 'https://www.plazavea.com.pe', storeName: 'Plaza Vea', timeoutMs: 5000 },
-      identification
+      identification,
+      undefined
     );
   });
 

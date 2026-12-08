@@ -24,6 +24,7 @@ tags:
   - name: Precios
   - name: Alertas
   - name: Cupo
+  - name: Dispositivos
   - name: Interno
 paths:
   /watches:
@@ -215,6 +216,108 @@ paths:
                   scan_ia: { usados: 2, limite: 10, restantes: 8 }
                   insights_ia: { usados: 7, limite: 20, restantes: 13 }
                 reinicia: '2026-12-01T05:00:00.000Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /devices:
+    post:
+      tags: [Dispositivos]
+      summary: Registrar este celular para recibir avisos push de bajada de precio
+      description: |
+        Guarda el token de Firebase Cloud Messaging del celular. Es idempotente: registrar dos veces el
+        mismo token devuelve el mismo dispositivo (200). Si el token estaba a nombre de otra cuenta (el
+        celular cambió de dueño), pasa a esta. Los avisos solo se envían si el backend tiene FCM
+        configurado y las alertas por eventos activas; si no, las alertas se siguen viendo en la app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, minLength: 20, maxLength: 4096 }
+                plataforma: { type: string, enum: [android], default: android }
+              additionalProperties: false
+      responses:
+        '201':
+          description: Dispositivo registrado.
+          headers:
+            Location: { schema: { type: string }, description: 'Ruta del dispositivo creado, /api/v1/devices/<id>' }
+          content:
+            application/json:
+              example: { id: 3f6c1b52-9a0e-4d0c-8a54-6f1f2c1d7e10, plataforma: android, registradoEn: '2026-12-08T15:00:00.000Z' }
+        '200': { description: 'Ese token ya estaba registrado: se devuelve el mismo dispositivo.' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /devices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Dispositivos]
+      summary: Dejar de recibir avisos en este celular (al cerrar sesión)
+      responses:
+        '204': { description: Dispositivo dado de baja }
+        '400': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /internal/events/dispatch:
+    get:
+      tags: [Interno]
+      summary: Despachar eventos pendientes (cron / webhook de la base)
+      description: "Reclama las entregas listas, las entrega a sus consumidores con reintentos y devuelve el resumen. Con EVENTS_DISPATCH apagado responde `{ activo: false }`. Acepta también POST."
+      security:
+        - cron: []
+      responses:
+        '200': { description: 'Resumen de la corrida: reclamadas, hechas, reintentos, muertas, hechasPorConsumidor.' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /internal/events/stats:
+    get:
+      tags: [Interno]
+      summary: Estadísticas de la cola de eventos
+      description: Entregas por consumidor y estado, cuántas están muertas y el retraso (segundos) del evento pendiente más antiguo.
+      security:
+        - cron: []
+      responses:
+        '200': { description: Estadísticas por consumidor y estado }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /internal/events/dead:
+    get:
+      tags: [Interno]
+      summary: Cola de fallos (entregas muertas)
+      description: Las entregas que agotaron sus 6 reintentos o fallaron sin remedio, con el último error. La más reciente primero.
+      security:
+        - cron: []
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200': { description: "{ activo, total, entregas: [{ eventId, eventType, consumer, attempts, lastError, occurredAt }] }" }
+        '400': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /internal/events/retry:
+    post:
+      tags: [Interno]
+      summary: Reponer entregas muertas para que se vuelvan a intentar
+      description: Sin parámetros repone todas; `eventId` y/o `consumer` acotan. Úsalo tras corregir la causa del fallo.
+      security:
+        - cron: []
+      parameters:
+        - { name: eventId, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: consumer, in: query, schema: { type: string, pattern: '^[a-z][a-z0-9_]*$' } }
+      responses:
+        '200': { description: "{ activo, repuestas }" }
+        '400': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /internal/events/purge:
+    post:
+      tags: [Interno]
+      summary: Depurar eventos viejos ya entregados
+      description: Borra (con sus entregas) los eventos entregados del todo y con más de `dias` días. Nunca toca los que tienen una entrega muerta o pendiente.
+      security:
+        - cron: []
+      parameters:
+        - { name: dias, in: query, schema: { type: integer, minimum: 1, maximum: 365, default: 30 } }
+      responses:
+        '200': { description: "{ activo, dias, borrados }" }
+        '400': { $ref: '#/components/responses/Validation' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /internal/check-due:
     get:

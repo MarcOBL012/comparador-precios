@@ -1,5 +1,5 @@
 import type { Sql } from '../db/client.js';
-import type { ClaimFilter, ConsumerStats, Delivery, EventQueue, EventStats, StoredEvent } from './types.js';
+import type { ClaimFilter, ConsumerStats, DeadDelivery, Delivery, EventQueue, EventStats, StoredEvent } from './types.js';
 
 interface EventRow {
   id: string;
@@ -127,6 +127,37 @@ export class PgEventQueue implements EventQueue {
          set status = 'pending', attempts = 0, next_attempt_at = now(), locked_until = null, last_error = null
        where status = 'dead' ${byEvent} ${byConsumer}
       returning event_id`;
+    return rows.length;
+  }
+
+  async listDead(limit: number): Promise<DeadDelivery[]> {
+    const rows = await this.sql<
+      { event_id: string; event_type: string; consumer: string; attempts: number; last_error: string | null; occurred_at: Date }[]
+    >`
+      select d.event_id::text as event_id, e.event_type, d.consumer, d.attempts::int as attempts, d.last_error, e.occurred_at
+      from public.event_deliveries d join public.domain_events e on e.id = d.event_id
+      where d.status = 'dead'
+      order by d.event_id desc
+      limit ${limit}`;
+    return rows.map((r) => ({
+      eventId: Number(r.event_id),
+      eventType: r.event_type,
+      consumer: r.consumer,
+      attempts: r.attempts,
+      lastError: r.last_error,
+      occurredAt: r.occurred_at,
+    }));
+  }
+
+  async purge(olderThanDays: number): Promise<number> {
+    // `processed_at` solo se marca cuando TODAS las entregas terminaron bien (ver ack), así que un evento
+    // con una entrega muerta o pendiente tiene processed_at nulo y nunca entra aquí. Las entregas se
+    // borran en cascada; los eventos que lo causaron quedan con causation_id nulo.
+    const rows = await this.sql`
+      delete from public.domain_events
+       where processed_at is not null
+         and processed_at < now() - make_interval(days => ${olderThanDays})
+      returning id`;
     return rows.length;
   }
 

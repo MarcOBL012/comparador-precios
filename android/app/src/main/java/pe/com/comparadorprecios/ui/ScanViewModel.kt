@@ -80,13 +80,15 @@ class ScanViewModel(
             try {
                 val response = call()
                 response.cuota?.let { _usage.value = it }
-                _state.value = if (response.identification.isLowConfidence()) {
-                    ScanUiState.LowConfidence(response.identification)
+                val lowConfidence = response.lowConfidence ?: response.identification.isLowConfidence()
+                _state.value = if (lowConfidence) {
+                    ScanUiState.LowConfidence(response.identification, response.sinResultados)
                 } else {
                     ScanUiState.Success(
                         identification = response.identification,
                         tiendas = PriceSorting.sortForDisplay(response.tiendas),
                         webSearchSkipped = response.busquedaWeb == WEB_SEARCH_SKIPPED_FOR_BATTERY,
+                        sinResultados = response.sinResultados,
                     )
                 }
             } catch (e: ScanError.Unauthorized) {

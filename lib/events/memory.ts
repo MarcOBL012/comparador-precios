@@ -3,7 +3,7 @@
 // de las pruebas de los servicios). Las de Postgres se prueban aparte, contra una base real.
 import { EVENT_VERSION, validatePayload, type EventType } from './catalog.js';
 import type { EventBus } from './bus.js';
-import type { ClaimFilter, ConsumerStats, Delivery, DeliveryStatus, EventQueue, EventStats, PublishInput, StoredEvent } from './types.js';
+import type { ClaimFilter, ConsumerStats, DeadDelivery, Delivery, DeliveryStatus, EventQueue, EventStats, PublishInput, StoredEvent } from './types.js';
 
 export class InMemoryEventBus implements EventBus {
   readonly published: Array<{ id: number; input: PublishInput }> = [];
@@ -117,6 +117,28 @@ export class InMemoryEventQueue implements EventQueue {
     );
     for (const r of dead) Object.assign(r, { status: 'pending', attempts: 0, nextAttemptAt: this.now(), lockedUntil: null, lastError: null });
     return dead.length;
+  }
+
+  async listDead(limit: number): Promise<DeadDelivery[]> {
+    return this.rows
+      .filter((r) => r.status === 'dead')
+      .sort((a, b) => b.event.id - a.event.id)
+      .slice(0, limit)
+      .map((r) => ({ eventId: r.event.id, eventType: r.event.type, consumer: r.consumer, attempts: r.attempts, lastError: r.lastError, occurredAt: r.event.occurredAt }));
+  }
+
+  /** Un evento está «entregado del todo» cuando todas sus filas están en done. */
+  async purge(olderThanDays: number): Promise<number> {
+    const limit = this.now() - olderThanDays * 86_400_000;
+    let removed = 0;
+    for (const id of new Set(this.rows.map((r) => r.event.id))) {
+      const rows = this.rows.filter((r) => r.event.id === id);
+      if (rows.every((r) => r.status === 'done') && rows[0].event.occurredAt.getTime() < limit) {
+        for (const r of rows) this.rows.splice(this.rows.indexOf(r), 1);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   async stats(): Promise<EventStats> {

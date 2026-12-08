@@ -1,14 +1,18 @@
 import { CATEGORIAS, type Categoria, type ProductQuery } from './productIdentification.js';
 import { buscarLinkComoUltimoRecurso } from './stores/googleSearch.js';
-import { buscarEnGoogleShopping } from './stores/googleShopping.js';
+import { buscarEnGoogleShopping, storeKey } from './stores/googleShopping.js';
 import { buscarMetro } from './stores/metro.js';
 import { buscarOechsle } from './stores/oechsle.js';
 import { buscarPlazaVea } from './stores/plazaVea.js';
 import { buscarPromart } from './stores/promart.js';
+import { breakers, CircuitOpenError } from './resilience/circuitBreaker.js';
+import { buscarShopstar } from './stores/shopstar.js';
+import { buscarTiendaOficial } from './stores/officialStores.js';
+import type { SearchDiagnostics } from './stores/vtexSearch.js';
 import { buscarWong } from './stores/wong.js';
 import type { StoreProduct, StoreResult } from './stores/types.js';
 
-type DirectSearch = (query: ProductQuery) => Promise<StoreProduct | null>;
+type DirectSearch = (query: ProductQuery, diagnostics?: SearchDiagnostics) => Promise<StoreProduct | null>;
 
 const DIRECT_STORES: Record<string, DirectSearch> = {
   'Plaza Vea': buscarPlazaVea,
@@ -16,6 +20,7 @@ const DIRECT_STORES: Record<string, DirectSearch> = {
   Metro: buscarMetro,
   Oechsle: buscarOechsle,
   Promart: buscarPromart,
+  Shopstar: buscarShopstar,
 };
 
 interface Route {
@@ -29,8 +34,11 @@ interface Route {
 // (ej. una bebida que solo vende una tienda pequeña) igual debe aparecer con lo que salga ahí.
 const SUPERMERCADOS: Route = { tiendas: ['Plaza Vea', 'Wong', 'Metro'], web: false };
 const SUPERMERCADOS_CON_WEB: Route = { tiendas: ['Plaza Vea', 'Wong', 'Metro'], web: true };
-const TIENDAS_POR_DEPARTAMENTO: Route = { tiendas: ['Plaza Vea', 'Oechsle', 'Promart'], web: true };
+const TIENDAS_POR_DEPARTAMENTO: Route = { tiendas: ['Plaza Vea', 'Oechsle', 'Promart', 'Shopstar'], web: true };
 
+// Qué se busca y dónde. Plaza Vea y Shopstar venden calzado y ropa de marca (Nike, Adidas, Puma...);
+// Oechsle suma moda general. Las tiendas oficiales de marca (Nike, Adidas) se agregan aparte por
+// enlace, ver stores/officialStores.ts.
 export const ROUTES: Record<Categoria, Route> = {
   abarrotes: SUPERMERCADOS,
   bebidas: SUPERMERCADOS_CON_WEB,
@@ -40,8 +48,8 @@ export const ROUTES: Record<Categoria, Route> = {
   electrohogar: TIENDAS_POR_DEPARTAMENTO,
   hogar: { tiendas: ['Promart', 'Oechsle', 'Plaza Vea'], web: true },
   ferreteria: { tiendas: ['Promart', 'Oechsle'], web: true },
-  moda: { tiendas: ['Oechsle'], web: true },
-  juguetes: { tiendas: ['Oechsle', 'Plaza Vea'], web: true },
+  moda: { tiendas: ['Oechsle', 'Shopstar', 'Plaza Vea'], web: true },
+  juguetes: { tiendas: ['Oechsle', 'Plaza Vea', 'Shopstar'], web: true },
   otros: TIENDAS_POR_DEPARTAMENTO,
 };
 
@@ -77,6 +85,8 @@ export type WebSearchStatus = 'realizada' | 'omitida_por_bateria' | 'no_aplica' 
 export interface StoreSearchResult {
   tiendas: StoreResult[];
   busquedaWeb: WebSearchStatus;
+  /** Solo cuando ninguna tienda tuvo el producto: por qué y qué probar (ver explainEmpty). */
+  sinResultados?: string;
 }
 
 /**
@@ -86,11 +96,24 @@ export interface StoreSearchResult {
  */
 async function searchWeb(query: ProductQuery, tiendasExcluidas: string[], apiKey: string): Promise<StoreResult[] | null> {
   try {
-    const shopping = await buscarEnGoogleShopping(query, { apiKey, excluir: tiendasExcluidas });
+    // La tienda oficial (Nike, Adidas) se busca a la par: no depende de que Shopping tenga algo.
+    const serper = breakers.get('serper');
+    const [shopping, oficial] = await Promise.all([
+      serper.run(() => buscarEnGoogleShopping(query, { apiKey, excluir: tiendasExcluidas })),
+      buscarTiendaOficial(query, { apiKey }).catch((err) => {
+        console.error('Búsqueda de tienda oficial falló:', err);
+        return [] as StoreResult[];
+      }),
+    ]);
+    const conEnlaceOficial = (resultados: StoreResult[]): StoreResult[] => {
+      const yaEsta = (tienda: string) => resultados.some((r) => storeKey(r.tienda) === storeKey(tienda));
+      return [...resultados, ...oficial.filter((r) => !yaEsta(r.tienda))];
+    };
     if (shopping.length > 0) {
-      return shopping;
+      return conEnlaceOficial(shopping);
     }
-    return await buscarLinkComoUltimoRecurso(query, { apiKey, excluir: tiendasExcluidas });
+    const enlaces = await serper.run(() => buscarLinkComoUltimoRecurso(query, { apiKey, excluir: tiendasExcluidas }));
+    return conEnlaceOficial(enlaces);
   } catch (err) {
     console.error('Búsqueda web (Serper) falló:', err);
     return null;
@@ -99,14 +122,52 @@ async function searchWeb(query: ProductQuery, tiendasExcluidas: string[], apiKey
 
 async function searchDirect(tienda: string, query: ProductQuery): Promise<StoreResult> {
   try {
-    const match = await DIRECT_STORES[tienda](query);
+    const diagnostics: SearchDiagnostics = {};
+    // Una tienda caída no hace esperar a cada escaneo hasta su timeout: tras varios fallos seguidos se salta un rato.
+    const match = await breakers.get(`tienda:${tienda}`).run(() => DIRECT_STORES[tienda](query, diagnostics));
     if (match === null) {
-      return { tienda, estado: 'no_encontrado' };
+      return diagnostics.motivo ? { tienda, estado: 'no_encontrado', motivo: diagnostics.motivo } : { tienda, estado: 'no_encontrado' };
     }
     return { tienda, estado: 'encontrado', producto: match.producto, precio: match.precio, url: match.url };
   } catch (err) {
+    if (err instanceof CircuitOpenError) {
+      return { tienda, estado: 'error', mensaje: 'La tienda no está respondiendo; la volveremos a consultar en unos segundos.' };
+    }
     return { tienda, estado: 'error', mensaje: err instanceof Error ? err.message : 'Error desconocido' };
   }
+}
+
+/**
+ * Cuando ninguna tienda tiene el producto, una sola explicación en vez de varias tarjetas «No
+ * disponible» sueltas: qué se consultó, por qué no calzó y qué puede probar la persona.
+ */
+export function explainEmpty(tiendas: StoreResult[], busquedaWeb: WebSearchStatus, webAplicaba: boolean): string | undefined {
+  if (tiendas.some((t) => t.estado === 'encontrado')) {
+    return undefined;
+  }
+  const directas = tiendas.filter((t) => t.fuente === undefined);
+  const consultadas = directas.map((t) => t.tienda);
+  const motivo = directas.find((t) => t.estado === 'no_encontrado' && t.motivo)?.motivo;
+  const partes: string[] = [];
+  partes.push(
+    consultadas.length > 0
+      ? `Consultamos ${consultadas.join(', ')} y ninguna tiene este producto.`
+      : 'No había tiendas para consultar con esta categoría.'
+  );
+  if (motivo) {
+    partes.push(motivo);
+  }
+  if (busquedaWeb === 'omitida_por_bateria') {
+    partes.push('Omitimos la búsqueda en Google para ahorrar batería: con más carga puede encontrar más tiendas.');
+  } else if (busquedaWeb === 'error') {
+    partes.push('La búsqueda en Google falló; reintenta en unos minutos.');
+  } else if (webAplicaba && busquedaWeb === 'realizada') {
+    partes.push('Tampoco apareció en Google Shopping.');
+  } else if (!webAplicaba) {
+    partes.push('Para esta categoría Google Shopping no lista precios en Perú, por eso no se consultó.');
+  }
+  partes.push('Prueba escaneando el código de barras, o confirma la marca y el modelo para buscar de nuevo.');
+  return partes.join(' ');
 }
 
 export interface SearchOptions {
@@ -137,8 +198,8 @@ export async function searchStores(
     busquedaWeb === 'realizada' ? searchWeb(query, route.tiendas, serperApiKey!) : Promise.resolve([]),
   ]);
 
-  if (web === null) {
-    return { tiendas: directas, busquedaWeb: 'error' };
-  }
-  return { tiendas: [...directas, ...web], busquedaWeb };
+  const todas = web === null ? directas : [...directas, ...web];
+  const estadoWeb: WebSearchStatus = web === null ? 'error' : busquedaWeb;
+  const sinResultados = explainEmpty(todas, estadoWeb, route.web);
+  return sinResultados ? { tiendas: todas, busquedaWeb: estadoWeb, sinResultados } : { tiendas: todas, busquedaWeb: estadoWeb };
 }
